@@ -16,7 +16,6 @@
 
 - `search.google.com` / `*.google.com/search-console/*`
 - `*.dash.cloudflare.com/*`
-- `*.linkedin.com/*`
 
 ## 文件
 

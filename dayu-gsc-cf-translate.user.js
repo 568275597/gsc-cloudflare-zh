@@ -1,13 +1,13 @@
 // ==UserScript==
-// @name         后台英文菜单中文化（GSC + Cloudflare + LinkedIn）
+// @name         后台英文菜单中文化（GSC + Cloudflare）
 // @namespace    https://github.com/568275597/gsc-cloudflare-zh
-// @version      3.2
-// @description  GSC + Cloudflare + LinkedIn 后台中文化；默认关闭；点开扫描；够宽同行不够整块换行；长按可拖动开关；远程词表自动拉取
+// @version      3.3
+// @description  GSC + Cloudflare 后台中文化；默认关闭；点开扫描；够宽同行不够整块换行；长按可拖动开关；远程词表自动拉取
 // @author       568275597
 // @match        *://search.google.com/*
 // @match        *://*.google.com/search-console/*
 // @match        *://*.dash.cloudflare.com/*
-// @match        *://*.linkedin.com/*
+// @connect      raw.githubusercontent.com
 // @grant        GM_xmlhttpRequest
 // @grant        GM_getValue
 // @grant        GM_setValue
@@ -618,7 +618,7 @@
       onerror() { cb && cb(); }
     });
   }
-  const SCRIPT_VERSION = '3.2';
+  const SCRIPT_VERSION = '3.3';
   const DOWNLOAD_URL = 'https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/dayu-gsc-cf-translate.user.js';
   let updateTip = null;
 
