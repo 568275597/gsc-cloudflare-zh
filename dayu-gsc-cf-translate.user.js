@@ -1,19 +1,21 @@
 // ==UserScript==
 // @name         后台英文菜单中文化（GSC + Cloudflare·智能换行）
 // @namespace    https://github.com/568275597/gsc-cloudflare-zh
-// @version      2.8
+// @version      2.9
 // @description  默认关闭；点开扫描，原文后附(中文)；够宽同行，不够整块掉第二行；段落级匹配长描述；切换页面加载完成自动补扫；不调接口
 // @author       568275597
 // @match        *://search.google.com/*
 // @match        *://*.google.com/search-console/*
 // @match        *://*.dash.cloudflare.com/*
-// @grant        none
+// @grant        GM_xmlhttpRequest
+// @updateURL    https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/dayu-gsc-cf-translate.user.js
+// @downloadURL  https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/dayu-gsc-cf-translate.user.js
 // ==/UserScript==
 
 (function () {
   'use strict';
 
-  const DICT = {
+  const FALLBACK_DICT = {
     // ============ GSC ============
     'Overview': '概览',
     'Insights': '洞察',
@@ -516,6 +518,26 @@
     'Cookie Preferences': 'Cookie 偏好设置'
   };
 
+  let DICT = Object.assign({}, FALLBACK_DICT);
+  const DICT_URL = 'https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/dict.json';
+
+  function loadRemoteDict(cb) {
+    if (typeof GM_xmlhttpRequest !== 'function') { cb && cb(); return; }
+    GM_xmlhttpRequest({
+      method: 'GET',
+      url: DICT_URL + '?t=' + Date.now(),
+      onload(res) {
+        try {
+          const remote = JSON.parse(res.responseText);
+          if (remote && typeof remote === 'object') {
+            DICT = Object.assign({}, FALLBACK_DICT, remote);
+          }
+        } catch (e) { /* 保留兜底词表 */ }
+        cb && cb();
+      },
+      onerror() { cb && cb(); }
+    });
+  }
   const ZH_CLASS = 'gsc-zh-tag';
   let enabled = false;
   let scanning = false;
@@ -609,7 +631,10 @@
   }
 
   function boot() {
-    addToggle();
+    loadRemoteDict(function () {
+      addToggle();
+      if (enabled) scan();
+    });
     const mo = new MutationObserver(muts => {
       if (!enabled) return;
       let hasNew = false;
