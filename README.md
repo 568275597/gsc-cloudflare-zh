@@ -8,12 +8,14 @@
 - 短词跟在原文同一行；一行放不下时整块 `(中文)` 掉到第二行，不在词中间断字。
 - 切换页面 / 内容加载后自动补扫（300ms 防抖，防卡死）。
 - 词表远程拉取：打开页面时自动取最新 `dict.json`，拉取失败用脚本内置兜底词表。
+- 右下角开关可左键长按拖动到任意位置；短按为开关切换。
 - 脚本本体支持自动更新（`@updateURL` / `@downloadURL` 比对版本号）。
 
 ## 适用站点
 
 - `search.google.com` / `*.google.com/search-console/*`
 - `*.dash.cloudflare.com/*`
+- `*.linkedin.com/*`
 
 ## 文件
 
