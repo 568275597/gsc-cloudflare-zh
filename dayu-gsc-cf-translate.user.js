@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         后台英文菜单中文化（GSC + Cloudflare + LinkedIn）
 // @namespace    https://github.com/568275597/gsc-cloudflare-zh
-// @version      3.0
+// @version      3.1
 // @description  GSC + Cloudflare + LinkedIn 后台中文化；默认关闭；点开扫描；够宽同行不够整块换行；长按可拖动开关；远程词表自动拉取
 // @author       568275597
 // @match        *://search.google.com/*
@@ -9,6 +9,8 @@
 // @match        *://*.dash.cloudflare.com/*
 // @match        *://*.linkedin.com/*
 // @grant        GM_xmlhttpRequest
+// @grant        GM_getValue
+// @grant        GM_setValue
 // @updateURL    https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/dayu-gsc-cf-translate.user.js
 // @downloadURL  https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/dayu-gsc-cf-translate.user.js
 // ==/UserScript==
@@ -616,6 +618,43 @@
       onerror() { cb && cb(); }
     });
   }
+  const SCRIPT_VERSION = '3.1';
+  const DOWNLOAD_URL = 'https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/dayu-gsc-cf-translate.user.js';
+  let updateTip = null;
+
+  function parseVersion(v) { return String(v).split('.').map(n => parseInt(n, 10) || 0); }
+  function isNewer(remote, local) {
+    const r = parseVersion(remote), l = parseVersion(local);
+    for (let i = 0; i < Math.max(r.length, l.length); i++) {
+      if ((r[i] || 0) > (l[i] || 0)) return true;
+      if ((r[i] || 0) < (l[i] || 0)) return false;
+    }
+    return false;
+  }
+
+  function checkUpdate() {
+    if (typeof GM_xmlhttpRequest !== 'function') return;
+    GM_xmlhttpRequest({
+      method: 'GET',
+      url: DOWNLOAD_URL + '?t=' + Date.now(),
+      onload(res) {
+        const m = String(res.responseText || '').match(/@versions+(S+)/);
+        if (!m || !updateTip) return;
+        if (isNewer(m[1], SCRIPT_VERSION)) {
+          updateTip.style.display = 'block';
+          updateTip.textContent = '脚本有更新 v' + m[1] + '，点击更新';
+          updateTip.onclick = () => window.open(DOWNLOAD_URL, '_blank');
+        }
+      }
+    });
+  }
+  function showToast(msg) {
+    const t = document.createElement('div');
+    t.textContent = msg;
+    t.style.cssText = 'position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:999999;background:#1877f2;color:#fff;border-radius:16px;padding:8px 16px;font-size:13px;box-shadow:0 2px 8px rgba(0,0,0,.3);';
+    document.body.appendChild(t);
+    setTimeout(() => t.remove(), 2500);
+  }
   const ZH_CLASS = 'gsc-zh-tag';
   let enabled = false;
   let scanning = false;
@@ -731,12 +770,21 @@
         removeZhTags();
       }
     };
+    updateTip = document.createElement('div');
+    updateTip.style.cssText = 'position:fixed;right:16px;bottom:60px;z-index:999999;background:#e8890c;color:#fff;border-radius:16px;padding:6px 12px;font-size:12px;cursor:pointer;display:none;box-shadow:0 2px 8px rgba(0,0,0,.3);';
+    document.body.appendChild(updateTip);
     document.body.appendChild(btn);
   }
 
   function boot() {
+    try {
+      const last = GM_getValue('last_ver', SCRIPT_VERSION);
+      if (isNewer(SCRIPT_VERSION, last)) showToast('已更新到最新脚本 v' + SCRIPT_VERSION);
+      GM_setValue('last_ver', SCRIPT_VERSION);
+    } catch (e) {}
     loadRemoteDict(function () {
       addToggle();
+      checkUpdate();
       if (enabled) scan();
     });
     const mo = new MutationObserver(muts => {
