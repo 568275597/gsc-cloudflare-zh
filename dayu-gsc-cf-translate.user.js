@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         后台英文菜单中文化（GSC + Cloudflare）
 // @namespace    https://github.com/568275597/gsc-cloudflare-zh
-// @version      3.4
+// @version      3.5
 // @description  GSC + Cloudflare 后台中文化；默认关闭；点开扫描；够宽同行不够整块换行；长按可拖动开关；远程词表自动拉取
 // @author       568275597
 // @match        *://search.google.com/*
@@ -600,9 +600,9 @@
   "TEST LIVE URL": "测试实时网址",
   "URL is on Google, but has issues": "该网址已在 Google 上，但存在问题",
   "It can appear in Google Search results (if not subject to a manual action or removal request). However, some issues prevent it from being eligible for all enhancements.": "它可能会出现在 Google 搜索结果中（除非受到人工处置或移除请求的限制）；但存在部分问题，导致它无法获得所有增强功能的资格。",
-  "VIEW CRAWLER PAGE": "查看已抓取网页",
+  "VIEW CRAWLER PAGE": "查看已抓取页面",
   "Page changed?": "页面是否已更改？",
-  "REQUEST INDEXING": "请求编入索引",
+  "REQUEST INDEXING": "请求索引",
   "Page is indexed": "网页已编入索引",
   "Enhancements & Experience": "增强功能与体验",
   "Page is served over HTTPS": "页面通过 HTTPS 提供服务",
@@ -620,9 +620,17 @@
   "category": "类别",
   "Product": "产品",
   "Brand": "品牌",
+  "Either \"offers\", \"review\", or \"aggregateRating\" should be specified": "必须提供 \"offers\"、\"review\" 或 \"aggregateRating\" 中的至少一项",
+  "VIEW CRAWLED PAGE": "查看已抓取页面",
 };
 
   let DICT = Object.assign({}, FALLBACK_DICT);
+  let DICT_LOWER = {};
+  function rebuildLower() {
+    DICT_LOWER = {};
+    for (const k of Object.keys(DICT)) DICT_LOWER[k.toLowerCase()] = DICT[k];
+  }
+  rebuildLower();
   const DICT_URL = 'https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/dict.json';
 
   function loadRemoteDict(cb) {
@@ -635,6 +643,7 @@
           const remote = JSON.parse(res.responseText);
           if (remote && typeof remote === 'object') {
             DICT = Object.assign({}, FALLBACK_DICT, remote);
+            rebuildLower();
           }
         } catch (e) { /* 保留兜底词表 */ }
         cb && cb();
@@ -642,7 +651,7 @@
       onerror() { cb && cb(); }
     });
   }
-  const SCRIPT_VERSION = '3.4';
+  const SCRIPT_VERSION = '3.5';
   const DOWNLOAD_URL = 'https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/dayu-gsc-cf-translate.user.js';
   let updateTip = null;
 
@@ -693,6 +702,8 @@
     const t = norm(text);
     if (!t || hasChinese(t)) return null;
     if (Object.prototype.hasOwnProperty.call(DICT, t)) return DICT[t];
+    const tl = t.toLowerCase();
+    if (Object.prototype.hasOwnProperty.call(DICT_LOWER, tl)) return DICT_LOWER[tl];
     return null;
   }
 

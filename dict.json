@@ -580,9 +580,9 @@
   "TEST LIVE URL": "测试实时网址",
   "URL is on Google, but has issues": "该网址已在 Google 上，但存在问题",
   "It can appear in Google Search results (if not subject to a manual action or removal request). However, some issues prevent it from being eligible for all enhancements.": "它可能会出现在 Google 搜索结果中（除非受到人工处置或移除请求的限制）；但存在部分问题，导致它无法获得所有增强功能的资格。",
-  "VIEW CRAWLER PAGE": "查看已抓取网页",
+  "VIEW CRAWLER PAGE": "查看已抓取页面",
   "Page changed?": "页面是否已更改？",
-  "REQUEST INDEXING": "请求编入索引",
+  "REQUEST INDEXING": "请求索引",
   "Page is indexed": "网页已编入索引",
   "Enhancements & Experience": "增强功能与体验",
   "Page is served over HTTPS": "页面通过 HTTPS 提供服务",
@@ -599,5 +599,6 @@
   "brand": "品牌",
   "category": "类别",
   "Product": "产品",
-  "Brand": "品牌"
+  "Brand": "品牌",
+  "VIEW CRAWLED PAGE": "查看已抓取页面"
 }
