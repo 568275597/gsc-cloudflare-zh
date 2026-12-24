@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         WA 双向翻译｜左侧可缩放面板｜Key本地保存｜版本自检
+// @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      0.8
-// @description  WhatsApp Web 左侧可折叠/拖拽缩放面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
+// @version      0.9
+// @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
 // @grant        GM_xmlhttpRequest
@@ -17,14 +17,10 @@
 (function() {
     'use strict';
 
-    const VERSION = "0.8";
+    const VERSION = "0.9";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
-    const DEFAULT_PANEL_WIDTH = 240;
-    const MIN_PANEL_WIDTH = 180;
-    const MAX_PANEL_WIDTH = 420;
-    const COLLAPSED_WIDTH = 40;
 
     const LANG_MAP = {
         "en": "英文",
@@ -73,11 +69,6 @@
         return Array.isArray(q) && q.length ? q.slice() : DEFAULT_QUICK_REPLIES.slice();
     }
     function saveQuickReplies(list) { GM_setValue("wa_quick_replies", list); }
-
-    function getPanelWidth() { return parseInt(GM_getValue("wa_panel_width", DEFAULT_PANEL_WIDTH), 10) || DEFAULT_PANEL_WIDTH; }
-    function savePanelWidth(w) { GM_setValue("wa_panel_width", w); }
-    function isCollapsed() { return GM_getValue("wa_panel_collapsed", false) === true; }
-    function setCollapsed(v) { GM_setValue("wa_panel_collapsed", v === true); }
 
     function promptKey() {
         const oldKey = getApiKey();
@@ -174,13 +165,19 @@
                         else { reject(new Error("返回内容为空 (" + res.status + ")")); }
                     } catch (e) { reject(e); }
                 },
-                onerror: reject,
-                ontimeout: reject
+                onerror: () => reject(new Error("网络请求失败，无法连接方舟接口")),
+                ontimeout: () => reject(new Error("请求超时（12 秒）"))
             };
             const px = parseProxy();
             if (px) opts.proxy = px; // 仅 Firefox 生效；Chrome/Edge 需在浏览器/油猴全局代理中配置
             GM_xmlhttpRequest(opts);
         });
+    }
+
+    function errMsg(e) {
+        if (!e) return "未知错误";
+        if (typeof e === "string") return e;
+        return e.message || (e.error && e.error.message) || JSON.stringify(e);
     }
 
     // ---------- 会话标识 ----------
@@ -240,7 +237,7 @@
                     appendTranslationEl(el, r.text, false, r.usage);
                 } catch (err) {
                     console.error("接收翻译失败", err);
-                    appendTranslationEl(el, "失败：" + (err.message || err), true);
+                    appendTranslationEl(el, "失败：" + errMsg(err), true);
                 }
             }
         });
@@ -277,105 +274,77 @@
                 resendEnter();
             } catch (e) {
                 console.error("发送翻译失败", e);
-                alert("发送翻译失败：" + (e.message || e));
+                alert("发送翻译失败：" + errMsg(e));
                 resendEnter();
             }
         }, true);
     }
 
-    // ---------- 左侧可缩放控制面板 ----------
-    function syncPanelMargin() {
-        const bar = document.getElementById("wa-side-bar");
-        const w = bar ? bar.offsetWidth : 0;
-        const main = document.querySelector("#main");
-        if (main) main.style.marginLeft = w + "px";
-    }
-
+    // ---------- 工具栏按钮 + 弹层面板 ----------
     function buildPanel() {
-        if (document.getElementById("wa-side-bar")) return;
+        if (document.getElementById("wa-panel-btn")) return;
 
-        const collapsed = isCollapsed();
-        const bar = document.createElement("div");
-        bar.id = "wa-side-bar";
-        bar.style.cssText = `position:fixed;top:0;left:0;bottom:0;width:${collapsed ? COLLAPSED_WIDTH : getPanelWidth()}px;background:#fff;border-right:1px solid #e0e0e0;z-index:999998;overflow-y:auto;box-shadow:2px 0 8px rgba(0,0,0,.08);font-size:13px;transition:width .15s;`;
+        // 工具栏触发按钮
+        const btn = document.createElement("div");
+        btn.id = "wa-panel-btn";
+        btn.title = "WA 翻译面板";
+        btn.style.cssText = 'position:fixed;left:14px;bottom:104px;width:40px;height:40px;border-radius:50%;background:#1a73e8;color:#fff;display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:bold;cursor:pointer;z-index:999998;box-shadow:0 2px 8px rgba(0,0,0,.3);';
+        btn.textContent = "译";
 
-        bar.innerHTML = `
-            <div id="wa-panel-body" style="padding:12px 12px 6px;${collapsed ? 'display:none;' : ''}">
-                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-                    <span style="font-weight:bold;font-size:14px;">WA 翻译面板</span>
-                    <button id="wa-collapse-btn" title="折叠面板" style="border:1px solid #ddd;background:#fff;border-radius:6px;cursor:pointer;padding:2px 8px;">«</button>
-                </div>
+        // 弹层
+        const popup = document.createElement("div");
+        popup.id = "wa-panel-popup";
+        popup.style.cssText = 'position:fixed;left:72px;top:120px;width:256px;background:#fff;border:1px solid #e0e0e0;border-radius:10px;z-index:999999;overflow-y:auto;max-height:75vh;box-shadow:0 4px 16px rgba(0,0,0,.18);font-size:13px;display:none;';
+        popup.innerHTML = `
+            <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 12px 6px;">
+                <span style="font-weight:bold;font-size:14px;">WA 翻译面板</span>
+                <button id="wa-popup-close" title="关闭" style="border:none;background:none;cursor:pointer;font-size:16px;color:#888;">✕</button>
+            </div>
 
-                <div style="padding:8px 0;border-top:1px solid #f0f0f0;">
-                    <div style="color:#888;font-size:12px;margin-bottom:6px;">插件版本</div>
-                    <div style="display:flex;justify-content:space-between;align-items:center;">
-                        <span>本地 v${VERSION}</span>
-                        <span id="wa-ver-remote" style="color:#888;">远程检测中…</span>
-                    </div>
-                </div>
-
-                <div style="padding:8px 0;border-top:1px solid #f0f0f0;">
-                    <div style="color:#888;font-size:12px;margin-bottom:6px;">翻译设置（本会话）</div>
-                    <select id="wa-trans-select" style="width:100%;padding:5px;margin-bottom:6px;"></select>
-                    <button id="wa-set-key-btn" style="width:100%;padding:5px;">修改 API Key</button>
-                </div>
-
-                <div style="padding:8px 0;border-top:1px solid #f0f0f0;">
-                    <div style="color:#888;font-size:12px;margin-bottom:6px;">代理端口（host:port）</div>
-                    <input id="wa-proxy-input" type="text" placeholder="如 127.0.0.1:7897" style="width:100%;padding:5px;box-sizing:border-box;" />
-                    <div style="color:#aaa;font-size:11px;margin-top:4px;line-height:1.4;">仅 Firefox 脚本内代理生效；Chrome/Edge 请在浏览器/油猴全局代理中配置。</div>
-                </div>
-
-                <div style="padding:8px 0;border-top:1px solid #f0f0f0;">
-                    <div style="color:#888;font-size:12px;margin-bottom:6px;">快速回复（点击填入，铅笔可改）</div>
-                    <div id="wa-quick-list"></div>
+            <div style="padding:8px 12px;border-top:1px solid #f0f0f0;">
+                <div style="color:#888;font-size:12px;margin-bottom:6px;">插件版本</div>
+                <div style="display:flex;justify-content:space-between;align-items:center;">
+                    <span>本地 v${VERSION}</span>
+                    <span id="wa-ver-remote" style="color:#888;">远程检测中…</span>
                 </div>
             </div>
-            <button id="wa-expand-btn" title="展开面板" style="display:${collapsed ? 'block' : 'none'};position:absolute;top:12px;left:8px;border:1px solid #ddd;background:#fff;border-radius:6px;cursor:pointer;padding:6px 8px;">»</button>
-            <div id="wa-resizer" style="position:absolute;top:0;right:-3px;width:6px;bottom:0;cursor:col-resize;${collapsed ? 'display:none;' : ''};"></div>
+
+            <div style="padding:8px 12px;border-top:1px solid #f0f0f0;">
+                <div style="color:#888;font-size:12px;margin-bottom:6px;">翻译设置（本会话）</div>
+                <select id="wa-trans-select" style="width:100%;padding:5px;margin-bottom:6px;"></select>
+                <button id="wa-set-key-btn" style="width:100%;padding:5px;">修改 API Key</button>
+            </div>
+
+            <div style="padding:8px 12px;border-top:1px solid #f0f0f0;">
+                <div style="color:#888;font-size:12px;margin-bottom:6px;">代理端口（host:port）</div>
+                <input id="wa-proxy-input" type="text" placeholder="如 127.0.0.1:7897" style="width:100%;padding:5px;box-sizing:border-box;" />
+                <div style="color:#aaa;font-size:11px;margin-top:4px;line-height:1.4;">仅 Firefox 脚本内代理生效；Chrome/Edge 请在浏览器/油猴全局代理中配置。</div>
+            </div>
+
+            <div style="padding:8px 12px 12px;border-top:1px solid #f0f0f0;">
+                <div style="color:#888;font-size:12px;margin-bottom:6px;">快速回复（点击填入，铅笔可改）</div>
+                <div id="wa-quick-list"></div>
+            </div>
         `;
-        document.body.appendChild(bar);
 
-        const body = bar.querySelector("#wa-panel-body");
-        const expandBtn = bar.querySelector("#wa-expand-btn");
-        const resizer = bar.querySelector("#wa-resizer");
-        const collapseBtn = bar.querySelector("#wa-collapse-btn");
+        document.body.appendChild(btn);
+        document.body.appendChild(popup);
 
-        function applyCollapse(state) {
-            setCollapsed(state);
-            bar.style.width = state ? COLLAPSED_WIDTH + "px" : getPanelWidth() + "px";
-            body.style.display = state ? "none" : "block";
-            expandBtn.style.display = state ? "block" : "none";
-            resizer.style.display = state ? "none" : "block";
-            syncPanelMargin();
+        function togglePopup(show) {
+            popup.style.display = (typeof show === "boolean") ? (show ? "block" : "none") : (popup.style.display === "block" ? "none" : "block");
         }
-        collapseBtn.onclick = () => applyCollapse(true);
-        expandBtn.onclick = () => applyCollapse(false);
+        btn.onclick = (e) => { e.stopPropagation(); togglePopup(); };
+        popup.querySelector("#wa-popup-close").onclick = () => togglePopup(false);
 
-        // 拖拽调宽
-        let dragging = false, startX = 0, startW = 0;
-        resizer.addEventListener("mousedown", (e) => {
-            dragging = true;
-            startX = e.clientX;
-            startW = bar.offsetWidth;
-            e.preventDefault();
-        });
-        document.addEventListener("mousemove", (e) => {
-            if (!dragging) return;
-            const w = Math.min(MAX_PANEL_WIDTH, Math.max(MIN_PANEL_WIDTH, startW + (e.clientX - startX)));
-            bar.style.width = w + "px";
-            syncPanelMargin();
-        });
-        document.addEventListener("mouseup", () => {
-            if (dragging) {
-                dragging = false;
-                if (!isCollapsed()) savePanelWidth(bar.offsetWidth);
-                syncPanelMargin();
+        // 点弹层外部关闭
+        document.addEventListener("click", (e) => {
+            if (popup.style.display === "block" && !popup.contains(e.target) && e.target !== btn) {
+                togglePopup(false);
             }
         });
 
         // 语言下拉
-        const sel = bar.querySelector("#wa-trans-select");
+        const sel = popup.querySelector("#wa-trans-select");
         Object.entries(LANG_MAP).forEach(([val, name]) => {
             const opt = document.createElement("option");
             opt.value = val;
@@ -384,21 +353,20 @@
         });
         function refreshSel() { sel.value = getChatSetting(getCurrentChatId()).sendTo; }
         sel.onchange = () => setChatSetting(getCurrentChatId(), sel.value);
-        bar.querySelector("#wa-set-key-btn").onclick = () => promptKey();
+        popup.querySelector("#wa-set-key-btn").onclick = () => promptKey();
 
         // 代理输入
-        const proxyInput = bar.querySelector("#wa-proxy-input");
+        const proxyInput = popup.querySelector("#wa-proxy-input");
         proxyInput.value = getProxyStr();
         proxyInput.onchange = () => saveProxyStr(proxyInput.value);
 
         // 快速回复列表
-        renderQuickList(bar.querySelector("#wa-quick-list"));
+        renderQuickList(popup.querySelector("#wa-quick-list"));
 
         // 切换聊天时刷新语言下拉
         const headerObs = new MutationObserver(() => refreshSel());
         headerObs.observe(document.body, { childList: true, subtree: true });
         refreshSel();
-        syncPanelMargin();
     }
 
     function renderQuickList(container) {
@@ -457,9 +425,9 @@
         console.log("✅ WA 双向翻译面板 v" + VERSION + " 加载完毕");
     }
 
-    // 防止 WA 重绘把面板抹掉
+    // 防止 WA 重绘把按钮/弹层抹掉
     const keepAlive = new MutationObserver(() => {
-        if (!document.getElementById("wa-side-bar")) buildPanel();
+        if (!document.getElementById("wa-panel-btn")) buildPanel();
     });
 
     setTimeout(() => {
