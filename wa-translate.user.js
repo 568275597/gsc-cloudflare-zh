@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      2.4
+// @version      2.5
 // @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    const VERSION = "2.4";
+    const VERSION = "2.5";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
@@ -241,6 +241,8 @@
 
     function getInputBox() {
         const sels = [
+            "footer [data-testid='conversation-compose-box-input']",
+            "footer div[contenteditable='true'][data-tab]",
             "footer [contenteditable][role='textbox']",
             "[data-testid='compose-box'] [contenteditable]",
             "[data-testid='message-text-editor']",
@@ -252,9 +254,11 @@
             const list = document.querySelectorAll(s);
             if (list.length) return list[list.length - 1];
         }
+        const inFooter = document.querySelector("footer [contenteditable]");
+        if (inFooter) return inFooter;
         const all = [...document.querySelectorAll("[contenteditable]")]
             .filter(e => e.getAttribute("role") === "textbox");
-        return all[all.length - 1] || document.querySelector("footer [contenteditable]") || null;
+        return all[all.length - 1] || null;
     }
     function debugEditable() {
         return [...document.querySelectorAll("[contenteditable]")].map(e => ({
@@ -274,28 +278,22 @@
         inp.dispatchEvent(ev);
     }
 
-    // 全选现有内容后插入替换（Selection API 显式选区，避免 execCommand selectAll 未选中导致追加）
+    // 先清空 DOM 子节点，再用成熟脚本同款 execCommand insertText 写入
     function setInputText(text) {
         const inp = getInputBox();
         if (!inp) return false;
         inp.focus();
-        try {
-            const sel = window.getSelection();
-            const r = document.createRange();
-            r.selectNodeContents(inp);
-            sel.removeAllRanges();
-            sel.addRange(r);
-        } catch (e) { /* ignore */ }
+        inp.innerHTML = "";
+        fireInput(inp);
         let ok = false;
         try { ok = document.execCommand("insertText", false, text); } catch (e) { ok = false; }
         if (!ok || normText(readInput(inp)) !== normText(text)) {
-            inp.innerText = "";
             inp.innerText = text;
             fireInput(inp);
         }
         console.debug("[WA翻译] 填值读回:", JSON.stringify(readInput(inp)), "目标:", JSON.stringify(text),
             "testid:", inp.getAttribute("data-testid"), "role:", inp.getAttribute("role"),
-            "cls:", String(inp.className || "").slice(0, 60));
+            "tab:", inp.getAttribute("data-tab"), "cls:", String(inp.className || "").slice(0, 60));
         return true;
     }
     function fillInput(text) { setInputText(text); }
@@ -382,7 +380,7 @@
 
     function submitMessage(input) {
         suppressEnter = true;
-        const btn = document.querySelector("[data-testid='send'], [data-icon='send'], button[aria-label*='Send'], button[aria-label*='发送']");
+        const btn = document.querySelector("button[data-testid='compose-btn-send'], [data-testid='send'], [data-icon='send'], button[aria-label*='Send'], button[aria-label*='发送']");
         if (btn) { btn.click(); return; }
         const target = input || getInputBox();
         if (target) {
@@ -458,7 +456,10 @@
             console.warn("[WA翻译] 回填校验失败，输入框当前:", JSON.stringify(cur), "目标:", JSON.stringify(finalText));
             console.warn("[WA翻译] 输入框诊断:", JSON.stringify(debugEditable()));
             if (inp) console.warn("[WA翻译] 输入框 outerHTML:", inp.outerHTML.slice(0, 400));
-            showToast("回填失败，未发送；请手动把译文贴进输入框再发", true);
+            const diag = inp
+                ? `[testid=${inp.getAttribute("data-testid")} role=${inp.getAttribute("role")}]`
+                : "[未找到输入框]";
+            showToast("回填失败" + diag + "；请手动把译文贴进输入框再发", true);
             return;
         }
         pendingSent.push({ zh: p.zh, target: finalText });
@@ -512,7 +513,7 @@
         document.addEventListener("click", (ev) => {
             const t = ev.target;
             if (!t || !t.closest) return;
-            if (t.closest("[data-testid='send'], button[aria-label*='Send'], button[aria-label*='发送'], [data-icon='send']")) {
+            if (t.closest("button[data-testid='compose-btn-send'], [data-testid='send'], button[aria-label*='Send'], button[aria-label*='发送'], [data-icon='send']")) {
                 triggerSendFlow(ev);
             }
         }, true);
