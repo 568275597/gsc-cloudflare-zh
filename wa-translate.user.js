@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      2.2
+// @version      2.3
 // @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    const VERSION = "2.2";
+    const VERSION = "2.3";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
@@ -265,36 +265,28 @@
     }
     function readInput(inp) { return (inp.innerText || inp.textContent || "").trim(); }
 
-    function clearInput(inp) {
-        inp.focus();
-        try {
-            document.execCommand("selectAll", false, null);
-            document.execCommand("delete", false, null);
-        } catch (e) { /* ignore */ }
-        inp.innerText = "";
-        inp.dispatchEvent(new Event("input", { bubbles: true }));
+    function fireInput(inp) {
+        const ev = (typeof InputEvent !== "undefined")
+            ? new InputEvent("input", { bubbles: true })
+            : new Event("input", { bubbles: true });
+        inp.dispatchEvent(ev);
     }
 
-    // 用真实输入事件填值：先清空再插入，粘贴事件兜底，最后 innerText 兜底
+    // 整段替换文本：WA 受控编辑器不认 execCommand 全选/插入，直接赋值 innerText 再派 input 事件
     function setInputText(text) {
         const inp = getInputBox();
         if (!inp) return false;
-        clearInput(inp);
-        let ok = false;
-        try { ok = document.execCommand("insertText", false, text); } catch (e) { ok = false; }
-        if (!ok) {
-            try {
-                const dt = new DataTransfer();
-                dt.setData("text/plain", text);
-                inp.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
-            } catch (e) { /* ignore */ }
+        inp.focus();
+        inp.innerText = "";
+        inp.innerText = text;
+        fireInput(inp);
+        let back = readInput(inp);
+        if (back !== text) {
+            inp.textContent = text;
+            fireInput(inp);
+            back = readInput(inp);
         }
-        inp.dispatchEvent(new Event("input", { bubbles: true }));
-        if (readInput(inp) !== text) {
-            inp.innerText = text;
-            inp.dispatchEvent(new Event("input", { bubbles: true }));
-        }
-        console.debug("[WA翻译] 填值读回:", JSON.stringify(readInput(inp)), "目标:", JSON.stringify(text));
+        console.debug("[WA翻译] 填值读回:", JSON.stringify(back), "目标:", JSON.stringify(text));
         return true;
     }
     function fillInput(text) { setInputText(text); }
@@ -379,12 +371,15 @@
     let sending = false;
     let pendingPreview = null; // { zh, target, lang }
 
-    function resendEnter(input) {
+    function submitMessage(input) {
         suppressEnter = true;
+        const btn = document.querySelector("[data-testid='send'], [data-icon='send'], button[aria-label*='Send'], button[aria-label*='发送']");
+        if (btn) { btn.click(); return; }
         const target = input || getInputBox();
-        if (!target) return;
-        const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true });
-        target.dispatchEvent(enter);
+        if (target) {
+            const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true });
+            target.dispatchEvent(enter);
+        }
     }
 
     function getComposeArea() {
@@ -456,7 +451,7 @@
         }
         pendingSent.push({ zh: p.zh, target: finalText });
         if (pendingSent.length > 10) pendingSent.shift();
-        setTimeout(() => resendEnter(input), 200);
+        setTimeout(() => submitMessage(input), 200);
     }
 
     function triggerSendFlow(ev) {
