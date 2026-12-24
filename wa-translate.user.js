@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      3.4
+// @version      3.5
 // @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    const VERSION = "3.4";
+    const VERSION = "3.5";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
@@ -579,23 +579,15 @@
 
     // ---------- 工具栏按钮 + 弹层面板 ----------
     function buildPanel() {
-        if (document.getElementById("wa-panel-btn")) return;
+        if (document.getElementById("wa-panel-popup")) return;
 
-        // 工具栏触发按钮
-        const btn = document.createElement("div");
-        btn.id = "wa-panel-btn";
-        btn.title = "WA 翻译面板";
-        btn.style.cssText = 'position:fixed;left:14px;bottom:104px;width:40px;height:40px;border-radius:50%;background:#1a73e8;color:#fff;display:flex;align-items:center;justify-content:center;font-size:15px;font-weight:bold;cursor:pointer;z-index:999998;box-shadow:0 2px 8px rgba(0,0,0,.3);';
-        btn.textContent = "译";
-
-        // 弹层
+        // 常驻嵌入面板（贴在 WA 图标栏右侧，默认展开）
         const popup = document.createElement("div");
         popup.id = "wa-panel-popup";
-        popup.style.cssText = 'position:fixed;left:14px;top:120px;right:auto;bottom:24px;width:252px;height:auto;background:#fff;border:1px solid #e0e0e0;border-radius:10px;z-index:999999;overflow-y:auto;box-shadow:0 4px 16px rgba(0,0,0,.18);font-size:13px;display:none;';
+        popup.style.cssText = 'position:fixed;left:72px;top:0;bottom:0;width:252px;height:auto;background:#fff;border-right:1px solid #e0e0e0;z-index:999998;overflow-y:auto;font-size:13px;display:block;';
         popup.innerHTML = `
             <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 12px 6px;">
                 <span style="font-weight:bold;font-size:14px;">WA 翻译面板</span>
-                <button id="wa-popup-close" title="关闭" style="border:none;background:none;cursor:pointer;font-size:16px;color:#888;">✕</button>
             </div>
 
             <div style="padding:8px 12px;border-top:1px solid #f0f0f0;">
@@ -617,7 +609,7 @@
                 <div style="color:#888;font-size:12px;margin-bottom:6px;">检测版本</div>
                 <div style="display:flex;gap:8px;align-items:center;">
                     <span>本地 v${VERSION}</span>
-                    <span id="wa-ver-remote" style="color:#1a73e8;cursor:pointer;text-decoration:underline;font-size:12px;" title="点击检查更新">远程检测中…</span>
+                    <span id="wa-ver-remote" style="margin-left:auto;color:#1a73e8;cursor:pointer;text-decoration:underline;font-size:12px;" title="点击检查更新">远程检测中…</span>
                 </div>
             </div>
 
@@ -627,21 +619,7 @@
             </div>
         `;
 
-        document.body.appendChild(btn);
         document.body.appendChild(popup);
-
-        function togglePopup(show) {
-            popup.style.display = (typeof show === "boolean") ? (show ? "block" : "none") : (popup.style.display === "block" ? "none" : "block");
-        }
-        btn.onclick = (e) => { e.stopPropagation(); togglePopup(); };
-        popup.querySelector("#wa-popup-close").onclick = () => togglePopup(false);
-
-        // 点弹层外部关闭
-        document.addEventListener("click", (e) => {
-            if (popup.style.display === "block" && !popup.contains(e.target) && e.target !== btn) {
-                togglePopup(false);
-            }
-        });
 
         // 语言下拉
         const sel = popup.querySelector("#wa-trans-select");
@@ -729,9 +707,9 @@
         console.log("✅ WA 双向翻译面板 v" + VERSION + " 加载完毕");
     }
 
-    // 防止 WA 重绘把按钮/弹层抹掉
+    // 防止 WA 重绘把常驻面板抹掉
     const keepAlive = new MutationObserver(() => {
-        if (!document.getElementById("wa-panel-btn")) buildPanel();
+        if (!document.getElementById("wa-panel-popup")) buildPanel();
     });
 
     setTimeout(() => {
