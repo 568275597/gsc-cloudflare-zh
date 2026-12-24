@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      1.3
+// @version      1.4
 // @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    const VERSION = "1.3";
+    const VERSION = "1.4";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
@@ -231,14 +231,28 @@
     }
 
     function getInputBox() {
-        return document.querySelector("div[contenteditable][role='textbox'], [data-testid='compose-box'] div[contenteditable]");
+        return document.querySelector(
+            "div[contenteditable][role='textbox'], [data-testid='compose-box'] div[contenteditable], footer div[contenteditable], [contenteditable='true'][role='textbox']"
+        );
     }
-    function fillInput(text) {
+    // 用真实输入事件填值，确保 WA 编辑器内部状态同步；execCommand 不可用时兜底 innerText
+    function setInputText(text) {
         const inp = getInputBox();
-        if (!inp) return;
-        inp.innerText = text;
+        if (!inp) return false;
+        inp.focus();
+        let ok = false;
+        try {
+            document.execCommand("selectAll", false, null);
+            ok = document.execCommand("insertText", false, text);
+        } catch (e) { ok = false; }
+        if (!ok) {
+            inp.innerText = text;
+            ok = true;
+        }
         inp.dispatchEvent(new Event("input", { bubbles: true }));
+        return true;
     }
+    function fillInput(text) { setInputText(text); }
 
     // ---------- 消息译文追加（不动原节点） ----------
     function alreadyTranslated(el) {
@@ -277,6 +291,8 @@
     }
 
     const seenMsg = new WeakSet();
+    // 待回译：自己刚发出的外文消息，匹配上后在其下方附中文原文
+    const pendingSent = []; // { zh, target }
     function observeMessages() {
         const obs = new MutationObserver(async () => {
             if (!getApiKey()) return;
@@ -287,7 +303,18 @@
                 seenMsg.add(el);
                 const raw = el.innerText.trim();
                 if (!raw) continue;
-                if (isOutgoing(el)) continue; // 自己发出的消息不反向翻译
+                if (isOutgoing(el)) {
+                    // 自己发出的消息：匹配待回译条目，附中文原文，不反向翻译
+                    for (let i = pendingSent.length - 1; i >= 0; i--) {
+                        const p = pendingSent[i];
+                        if (raw === p.target || raw.startsWith(p.target) || p.target.startsWith(raw)) {
+                            appendTranslationEl(el, p.zh, false, null);
+                            pendingSent.splice(i, 1);
+                            break;
+                        }
+                    }
+                    continue;
+                }
                 if (hasChinese(raw)) continue; // 本身已是中文，不再翻译
                 try {
                     const r = await translateCached(raw, "zh");
@@ -332,14 +359,15 @@
             try {
                 const r = await translateCached(originalText, setting.sendTo);
                 if (r.text) {
-                    input.innerText = r.text;
-                    input.dispatchEvent(new Event("input", { bubbles: true }));
+                    setInputText(r.text);
+                    pendingSent.push({ zh: originalText, target: r.text });
+                    if (pendingSent.length > 10) pendingSent.shift();
                 }
                 resendEnter();
             } catch (e) {
                 console.error("发送翻译失败", e);
-                showToast("发送翻译失败：" + errMsg(e), true);
-                resendEnter();
+                showToast("发送翻译失败，未发出：" + errMsg(e), true);
+                // 失败时不拦截发送，保留原文在输入框，由用户重试；不再把未翻译内容发出去
             } finally {
                 sending = false;
             }
