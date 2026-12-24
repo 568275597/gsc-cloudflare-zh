@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      1.7
+// @version      1.8
 // @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    const VERSION = "1.7";
+    const VERSION = "1.8";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
@@ -122,13 +122,15 @@
     }
 
     // ---------- 翻译 ----------
+    const LANG_LABEL = { zh: "简体中文", en: "英文", id: "印尼语", hi: "印地语", bn: "孟加拉语" };
     function sysPromptFor(targetLang) {
-        if (targetLang === "zh") return "外贸翻译，简洁准确，翻译成中文，不要多余文字。";
-        if (targetLang === "en") return "针织机械外贸商务，简短地道英文。";
-        if (targetLang === "id") return "针织机械外贸商务，翻译成地道印尼语。";
-        if (targetLang === "hi") return "针织机械外贸商务，翻译成地道印地语。";
-        if (targetLang === "bn") return "针织机械外贸商务，翻译成地道孟加拉语。";
-        return "外贸商务翻译，只返回译文。";
+        const base = "你是专业外贸翻译。只把用户给出的句子翻译成目标语言；严禁自我介绍、严禁开场白、严禁补充解释或说明、严禁扩写、补充或改写内容；除译文本身外不要输出任何文字。";
+        if (targetLang === "zh") return base + " 目标语言：简体中文，简洁准确。";
+        if (targetLang === "en") return base + " 目标语言：简短地道的商务英文（针织机械外贸场景）。";
+        if (targetLang === "id") return base + " 目标语言：地道印尼语（针织机械外贸场景）。";
+        if (targetLang === "hi") return base + " 目标语言：地道印地语（针织机械外贸场景）。";
+        if (targetLang === "bn") return base + " 目标语言：地道孟加拉语（针织机械外贸场景）。";
+        return base;
     }
 
     // 返回 { text, usage:{ total_tokens } }
@@ -148,7 +150,7 @@
                     thinking: { type: "disabled" },
                     messages: [
                         { role: "system", content: sysPromptFor(targetLang) },
-                        { role: "user", content: text }
+                        { role: "user", content: `把下面内容翻译成${LANG_LABEL[targetLang] || targetLang}，只输出译文，不要解释或开场白：\n` + text }
                     ],
                     temperature: 0.2
                 }),
@@ -202,7 +204,7 @@
         catch (e) { return {}; }
     }
     function writeCache(c) { GM_setValue("wa_trans_cache", c); }
-    function cacheKey(targetLang, text) { return targetLang + "::" + text; }
+    function cacheKey(targetLang, text) { return "v1::" + targetLang + "::" + text; }
     function getCached(targetLang, text) {
         const hit = readCache()[cacheKey(targetLang, text)];
         return hit && hit.t ? hit.t : null;
