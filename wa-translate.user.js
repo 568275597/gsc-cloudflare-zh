@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      1.8
+// @version      1.9
 // @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    const VERSION = "1.8";
+    const VERSION = "1.9";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
@@ -90,22 +90,25 @@
     }
     let remoteVer = "";
     function checkVersion() {
+        const verEl = document.getElementById("wa-ver-remote");
+        if (verEl) verEl.textContent = "检测中…";
         GM_xmlhttpRequest({
             method: "GET",
             url: REMOTE_JS_URL + '?t=' + Date.now(),
             onload(res) {
                 const m = String(res.responseText || '').match(/@version\s+(\S+)/);
-                if (!m) return;
+                if (!m) { if (verEl) verEl.textContent = "检测失败"; return; }
                 remoteVer = m[1];
-                const verEl = document.getElementById("wa-ver-remote");
                 if (verEl) verEl.textContent = "远程 v" + remoteVer;
                 if (isNewer(remoteVer, VERSION)) {
                     if (confirm(`检测到新版本 v${remoteVer}，是否打开更新页面？`)) {
                         window.open(REMOTE_JS_URL, "_blank");
                     }
+                } else {
+                    showToast("已是最新版本 v" + VERSION);
                 }
             },
-            onerror() { /* 版本检查失败不影响主功能 */ }
+            onerror() { if (verEl) verEl.textContent = "检测失败"; }
         });
     }
 
@@ -487,7 +490,7 @@
                 <div style="color:#888;font-size:12px;margin-bottom:6px;">插件版本</div>
                 <div style="display:flex;justify-content:space-between;align-items:center;">
                     <span>本地 v${VERSION}</span>
-                    <span id="wa-ver-remote" style="color:#888;">远程检测中…</span>
+                    <span id="wa-ver-remote" style="color:#1a73e8;cursor:pointer;text-decoration:underline;" title="点击检查更新">远程检测中…</span>
                 </div>
             </div>
 
@@ -536,6 +539,7 @@
         });
         function refreshSel() { sel.value = getChatSetting(getCurrentChatId()).sendTo; }
         sel.onchange = () => setChatSetting(getCurrentChatId(), sel.value);
+        document.getElementById("wa-ver-remote").onclick = checkVersion;
         popup.querySelector("#wa-set-key-btn").onclick = () => promptKey();
 
         // 代理输入
