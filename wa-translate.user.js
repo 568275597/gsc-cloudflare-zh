@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      3.7
+// @version      3.8
 // @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    const VERSION = "3.7";
+    const VERSION = "3.8";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
@@ -594,15 +594,19 @@
         }, true);
     }
 
-    // ---------- 工具栏按钮 + 弹层面板 ----------
+    // ---------- 常驻嵌入面板（右侧独立列，左缘可拖拽调宽） ----------
     function buildPanel() {
         if (document.getElementById("wa-panel-popup")) return;
 
-        // 常驻嵌入面板（贴在 WA 图标栏右侧，默认展开）
+        let panelW = parseInt(GM_getValue("wa_panel_width", "252"), 10) || 252;
+        panelW = Math.min(420, Math.max(200, panelW));
+        document.documentElement.style.setProperty("--wa-panel-w", panelW + "px");
+
         const popup = document.createElement("div");
         popup.id = "wa-panel-popup";
-        popup.style.cssText = 'position:fixed;left:72px;top:0;bottom:0;width:252px;height:auto;background:#fff;border-right:1px solid #e0e0e0;z-index:999998;overflow-y:auto;font-size:13px;display:block;';
+        popup.style.cssText = `position:fixed;right:0;top:0;bottom:0;width:${panelW}px;height:auto;background:#fff;border-left:1px solid #e0e0e0;z-index:999998;overflow-y:auto;font-size:13px;display:block;`;
         popup.innerHTML = `
+            <div id="wa-panel-grip" title="拖拽调整宽度"></div>
             <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 12px 6px;">
                 <span style="font-weight:bold;font-size:14px;">WA 翻译面板</span>
             </div>
@@ -637,6 +641,27 @@
         `;
 
         document.body.appendChild(popup);
+
+        // 左缘拖拽调整面板宽度
+        const grip = popup.querySelector("#wa-panel-grip");
+        grip.addEventListener("mousedown", (e) => {
+            e.preventDefault();
+            const startX = e.clientX, startW = panelW;
+            const onMove = (ev) => {
+                let w = startW + (startX - ev.clientX);
+                w = Math.min(420, Math.max(200, w));
+                panelW = w;
+                popup.style.width = w + "px";
+                document.documentElement.style.setProperty("--wa-panel-w", w + "px");
+            };
+            const onUp = () => {
+                document.removeEventListener("mousemove", onMove);
+                document.removeEventListener("mouseup", onUp);
+                GM_setValue("wa_panel_width", panelW);
+            };
+            document.addEventListener("mousemove", onMove);
+            document.addEventListener("mouseup", onUp);
+        });
 
         // 语言下拉
         const sel = popup.querySelector("#wa-trans-select");
@@ -719,7 +744,11 @@
         const st = document.createElement("style");
         st.id = "wa-layout-css";
         st.textContent = `
-            #pane-side, [data-testid="chat-list"], [aria-label="会话列表"], [aria-label="Chat list"] { margin-left: 252px !important; }
+            :root { --wa-panel-w: 252px; }
+            #main { margin-right: var(--wa-panel-w) !important; }
+            #wa-panel-popup { right: 0 !important; left: auto !important; }
+            #wa-panel-grip { position: absolute; left: -3px; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 10; }
+            #wa-panel-grip:hover, #wa-panel-grip:active { background: #1a73e8; }
         `;
         document.documentElement.appendChild(st);
     }
