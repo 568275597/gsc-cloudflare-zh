@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      4.0
+// @version      4.1
 // @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    const VERSION = "4.0";
+    const VERSION = "4.1";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
@@ -766,9 +766,9 @@
         const st = document.createElement("style");
         st.id = "wa-layout-css";
         st.textContent = `
-            :root { --wa-panel-w: 252px; --wa-pane-w: 300px; }
+            :root { --wa-panel-w: 252px; --wa-pane-w: 260px; }
             #main { margin-right: var(--wa-panel-w) !important; }
-            #pane-side { width: var(--wa-pane-w) !important; min-width: 220px !important; max-width: 420px !important; position: relative !important; }
+            #pane-side { width: var(--wa-pane-w) !important; min-width: 180px !important; max-width: 420px !important; flex: 0 0 var(--wa-pane-w) !important; position: relative !important; }
             #wa-panel-popup { right: 0 !important; left: auto !important; }
             #wa-panel-grip { position: absolute; left: -3px; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 10; }
             #wa-panel-grip:hover, #wa-panel-grip:active { background: #1a73e8; }
@@ -782,8 +782,8 @@
     function buildPaneGrip() {
         const pane = document.querySelector("#pane-side");
         if (!pane || document.getElementById("wa-pane-grip")) return;
-        let paneW = parseInt(GM_getValue("wa_pane_width", "300"), 10) || 300;
-        paneW = Math.min(420, Math.max(220, paneW));
+        let paneW = parseInt(GM_getValue("wa_pane_width", "260"), 10) || 260;
+        paneW = Math.min(420, Math.max(180, paneW));
         document.documentElement.style.setProperty("--wa-pane-w", paneW + "px");
 
         const grip = document.createElement("div");
@@ -794,7 +794,7 @@
             const startX = e.clientX, startW = paneW;
             const onMove = (ev) => {
                 let w = startW + (ev.clientX - startX);
-                w = Math.min(420, Math.max(220, w));
+                w = Math.min(420, Math.max(180, w));
                 paneW = w;
                 document.documentElement.style.setProperty("--wa-pane-w", w + "px");
             };
