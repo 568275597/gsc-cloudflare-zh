@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      2.3
+// @version      2.4
 // @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    const VERSION = "2.3";
+    const VERSION = "2.4";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
@@ -252,8 +252,9 @@
             const list = document.querySelectorAll(s);
             if (list.length) return list[list.length - 1];
         }
-        const all = [...document.querySelectorAll("div[contenteditable], [contenteditable='true']")];
-        return all[all.length - 1] || null;
+        const all = [...document.querySelectorAll("[contenteditable]")]
+            .filter(e => e.getAttribute("role") === "textbox");
+        return all[all.length - 1] || document.querySelector("footer [contenteditable]") || null;
     }
     function debugEditable() {
         return [...document.querySelectorAll("[contenteditable]")].map(e => ({
@@ -264,6 +265,7 @@
         }));
     }
     function readInput(inp) { return (inp.innerText || inp.textContent || "").trim(); }
+    function normText(s) { return String(s || "").replace(/\s+/g, ""); }
 
     function fireInput(inp) {
         const ev = (typeof InputEvent !== "undefined")
@@ -272,21 +274,28 @@
         inp.dispatchEvent(ev);
     }
 
-    // 整段替换文本：WA 受控编辑器不认 execCommand 全选/插入，直接赋值 innerText 再派 input 事件
+    // 全选现有内容后插入替换（Selection API 显式选区，避免 execCommand selectAll 未选中导致追加）
     function setInputText(text) {
         const inp = getInputBox();
         if (!inp) return false;
         inp.focus();
-        inp.innerText = "";
-        inp.innerText = text;
-        fireInput(inp);
-        let back = readInput(inp);
-        if (back !== text) {
-            inp.textContent = text;
+        try {
+            const sel = window.getSelection();
+            const r = document.createRange();
+            r.selectNodeContents(inp);
+            sel.removeAllRanges();
+            sel.addRange(r);
+        } catch (e) { /* ignore */ }
+        let ok = false;
+        try { ok = document.execCommand("insertText", false, text); } catch (e) { ok = false; }
+        if (!ok || normText(readInput(inp)) !== normText(text)) {
+            inp.innerText = "";
+            inp.innerText = text;
             fireInput(inp);
-            back = readInput(inp);
         }
-        console.debug("[WA翻译] 填值读回:", JSON.stringify(back), "目标:", JSON.stringify(text));
+        console.debug("[WA翻译] 填值读回:", JSON.stringify(readInput(inp)), "目标:", JSON.stringify(text),
+            "testid:", inp.getAttribute("data-testid"), "role:", inp.getAttribute("role"),
+            "cls:", String(inp.className || "").slice(0, 60));
         return true;
     }
     function fillInput(text) { setInputText(text); }
@@ -444,8 +453,11 @@
         cancelPreview();
         setInputText(finalText);
         const cur = readInput(getInputBox());
-        if (cur !== finalText) {
+        if (normText(cur) !== normText(finalText)) {
+            const inp = getInputBox();
             console.warn("[WA翻译] 回填校验失败，输入框当前:", JSON.stringify(cur), "目标:", JSON.stringify(finalText));
+            console.warn("[WA翻译] 输入框诊断:", JSON.stringify(debugEditable()));
+            if (inp) console.warn("[WA翻译] 输入框 outerHTML:", inp.outerHTML.slice(0, 400));
             showToast("回填失败，未发送；请手动把译文贴进输入框再发", true);
             return;
         }
