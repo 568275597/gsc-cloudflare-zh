@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      2.0
+// @version      2.1
 // @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    const VERSION = "2.0";
+    const VERSION = "2.1";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
@@ -263,27 +263,38 @@
             cls: String(e.className || "").slice(0, 50)
         }));
     }
-    // 用真实输入事件填值，确保 WA 编辑器内部状态同步；execCommand 不可用时兜底 innerText
+    function readInput(inp) { return (inp.innerText || inp.textContent || "").trim(); }
+
+    function clearInput(inp) {
+        inp.focus();
+        try {
+            document.execCommand("selectAll", false, null);
+            document.execCommand("delete", false, null);
+        } catch (e) { /* ignore */ }
+        inp.innerText = "";
+        inp.dispatchEvent(new Event("input", { bubbles: true }));
+    }
+
+    // 用真实输入事件填值：先清空再插入，粘贴事件兜底，最后 innerText 兜底
     function setInputText(text) {
         const inp = getInputBox();
         if (!inp) return false;
-        inp.focus();
+        clearInput(inp);
         let ok = false;
-        try {
-            document.execCommand("selectAll", false, null);
-            ok = document.execCommand("insertText", false, text);
-        } catch (e) { ok = false; }
+        try { ok = document.execCommand("insertText", false, text); } catch (e) { ok = false; }
         if (!ok) {
-            inp.innerText = text;
-            ok = true;
+            try {
+                const dt = new DataTransfer();
+                dt.setData("text/plain", text);
+                inp.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+            } catch (e) { /* ignore */ }
         }
         inp.dispatchEvent(new Event("input", { bubbles: true }));
-        // 读回校验：若编辑器仍保留旧文本，再兜底写一次
-        const back = (inp.innerText || inp.textContent || "").trim();
-        if (back && back !== text) {
+        if (readInput(inp) !== text) {
             inp.innerText = text;
             inp.dispatchEvent(new Event("input", { bubbles: true }));
         }
+        console.debug("[WA翻译] 填值读回:", JSON.stringify(readInput(inp)), "目标:", JSON.stringify(text));
         return true;
     }
     function fillInput(text) { setInputText(text); }
@@ -423,6 +434,12 @@
         if (!finalText) { showToast("译文为空，未发送", true); return; }
         cancelPreview();
         setInputText(finalText);
+        const cur = readInput(getInputBox());
+        if (cur !== finalText) {
+            console.warn("[WA翻译] 回填校验失败，输入框当前:", JSON.stringify(cur), "目标:", JSON.stringify(finalText));
+            showToast("回填失败，未发送；请手动把译文贴进输入框再发", true);
+            return;
+        }
         pendingSent.push({ zh: p.zh, target: finalText });
         if (pendingSent.length > 10) pendingSent.shift();
         setTimeout(() => resendEnter(input), 200);
