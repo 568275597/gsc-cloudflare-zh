@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      3.1
+// @version      3.2
 // @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    const VERSION = "3.1";
+    const VERSION = "3.2";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
@@ -316,7 +316,14 @@
             if(!q) q=document.querySelector("footer [contenteditable]");
             if(!q) return;
             q.focus();
-            q.innerHTML = "";
+            var r=document.createRange(); r.selectNodeContents(q);
+            var s=window.getSelection(); s.removeAllRanges(); s.addRange(r);
+            document.execCommand("delete",false,null);
+            var guard=0;
+            while(q.innerText.trim().length && guard++<60){
+                q.dispatchEvent(new KeyboardEvent("keydown",{key:"Backspace",code:"Backspace",keyCode:8,which:8,bubbles:true,cancelable:true}));
+                if(!q.innerText.trim()) break;
+            }
             document.execCommand("insertText",false,${JSON.stringify(text)});
         })();`;
         try { injectMainWorld(code); } catch (e) { /* ignore */ }
