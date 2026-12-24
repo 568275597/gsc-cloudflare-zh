@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      1.6
+// @version      1.7
 // @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    const VERSION = "1.6";
+    const VERSION = "1.7";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
@@ -182,6 +182,10 @@
     }
 
     function hasChinese(s) { return /[一-龥]/.test(s); }
+
+    function escapeHtml(s) {
+        return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
 
     function showToast(text, isError) {
         let t = document.createElement('div');
@@ -348,60 +352,110 @@
         obs.observe(msgBox || document.body, { childList: true, subtree: true });
     }
 
-    // ---------- 拦截发送：回车发送，先翻译再发 ----------
-    function hookSend() {
-        let suppressEnter = false; // 放行我们自己派发的合成 Enter
-        let sending = false;       // 翻译进行中重入锁
+    // ---------- 拦截发送：先翻译并弹确认框，核对后再发 ----------
+    let suppressEnter = false;
+    let sending = false;
+    let dialogOpen = false;
 
-        document.addEventListener("keydown", async (ev) => {
-            if (ev.key !== "Enter" || ev.shiftKey) return;
-            if (suppressEnter) { suppressEnter = false; return; } // 合成事件，直接放行给 WA
-            const input = getInputBox();
-            if (!input) { console.warn("[WA翻译] 未找到输入框，已放行本次回车。可编辑框：", debugEditable()); return; }
-            const originalText = (input.innerText || input.textContent || "").trim();
-            if (!originalText) {
-                console.debug("[WA翻译] 回车但文本为空 innerText=", JSON.stringify(input.innerText), "textContent=", JSON.stringify(input.textContent));
-                return;
-            }
+    function resendEnter(input) {
+        suppressEnter = true;
+        const target = input || getInputBox();
+        if (!target) return;
+        const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true });
+        target.dispatchEvent(enter);
+    }
 
-            const setting = getChatSetting(getCurrentChatId());
-            if (setting.sendTo === "off") { console.debug("[WA翻译] 本会话发送翻译=关闭(off)，放行原文"); return; }
-            if (sending) { console.debug("[WA翻译] 上一条翻译中，放行"); return; }
+    function openConfirmDialog(originalText, targetLang, input) {
+        dialogOpen = true;
+        const mask = document.createElement("div");
+        mask.id = "wa-confirm-mask";
+        mask.style.cssText = "position:fixed;inset:0;background:rgba(0,0,0,.4);z-index:999997;display:flex;align-items:center;justify-content:center;";
+        const card = document.createElement("div");
+        card.style.cssText = "width:360px;max-width:90vw;background:#fff;border-radius:12px;padding:16px;box-shadow:0 8px 30px rgba(0,0,0,.3);font-size:14px;";
+        card.innerHTML =
+            '<div style="font-weight:bold;margin-bottom:10px;">发送翻译确认 · ' + escapeHtml(LANG_MAP[targetLang] || targetLang) + '</div>' +
+            '<div style="color:#888;font-size:12px;margin-bottom:4px;">原文</div>' +
+            '<div id="wa-cfm-orig" style="background:#f5f5f5;border-radius:8px;padding:8px;margin-bottom:10px;white-space:pre-wrap;word-break:break-word;"></div>' +
+            '<div style="color:#888;font-size:12px;margin-bottom:4px;">译文（可直接修改）</div>' +
+            '<textarea id="wa-cfm-trans" style="width:100%;box-sizing:border-box;border:1px solid #ddd;border-radius:8px;padding:8px;min-height:64px;resize:vertical;font-size:14px;"></textarea>' +
+            '<div id="wa-cfm-status" style="color:#888;font-size:12px;margin:8px 0;min-height:16px;"></div>' +
+            '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:10px;">' +
+              '<button id="wa-cfm-cancel" style="padding:8px 14px;border:1px solid #ddd;border-radius:8px;background:#fff;cursor:pointer;">取消</button>' +
+              '<button id="wa-cfm-send" style="padding:8px 14px;border:none;border-radius:8px;background:#1a73e8;color:#fff;cursor:pointer;">发送（回车）</button>' +
+            '</div>';
+        mask.appendChild(card);
+        document.body.appendChild(mask);
 
-            console.debug("[WA翻译] 拦截回车，原文=", JSON.stringify(originalText), "目标语言=", setting.sendTo);
-            sending = true;
-            ev.preventDefault();
-            ev.stopPropagation();
+        const origEl = card.querySelector("#wa-cfm-orig");
+        const transEl = card.querySelector("#wa-cfm-trans");
+        const statusEl = card.querySelector("#wa-cfm-status");
+        const sendBtn = card.querySelector("#wa-cfm-send");
+        const cancelBtn = card.querySelector("#wa-cfm-cancel");
+        origEl.textContent = originalText;
 
-            const resendEnter = () => {
-                suppressEnter = true;
-                const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true });
-                input.dispatchEvent(enter);
-            };
+        function close() { mask.remove(); dialogOpen = false; }
 
+        function doSend() {
+            const finalText = transEl.value.trim();
+            if (!finalText) { showToast("译文为空，未发送", true); return; }
+            close();
+            setInputText(finalText);
+            pendingSent.push({ zh: originalText, target: finalText });
+            if (pendingSent.length > 10) pendingSent.shift();
+            setTimeout(() => resendEnter(input), 150);
+        }
+
+        sendBtn.onclick = doSend;
+        cancelBtn.onclick = close;
+        transEl.onkeydown = (ev) => {
+            if (ev.key === "Enter" && !ev.shiftKey) { ev.preventDefault(); doSend(); }
+            else if (ev.key === "Escape") { ev.preventDefault(); close(); }
+        };
+        card.onkeydown = (ev) => { if (ev.key === "Escape") close(); };
+
+        (async () => {
+            statusEl.textContent = "翻译中…";
             try {
-                const r = await translateCached(originalText, setting.sendTo);
-                if (r.text) {
-                    setInputText(r.text);
-                    pendingSent.push({ zh: originalText, target: r.text });
-                    if (pendingSent.length > 10) pendingSent.shift();
-                }
-                resendEnter();
+                const r = await translateCached(originalText, targetLang);
+                transEl.value = r.text;
+                statusEl.textContent = r.usage && r.usage.total_tokens ? "🔋" + r.usage.total_tokens + " tokens" : "";
+                transEl.focus();
             } catch (e) {
-                console.error("发送翻译失败", e);
-                showToast("发送翻译失败，未发出：" + errMsg(e), true);
-                // 失败时不拦截发送，保留原文在输入框，由用户重试；不再把未翻译内容发出去
-            } finally {
-                sending = false;
+                statusEl.textContent = "翻译失败：" + errMsg(e);
+                transEl.value = originalText;
             }
+        })();
+    }
+
+    function triggerSendFlow(ev) {
+        if (dialogOpen) return;
+        const input = getInputBox();
+        if (!input) { console.warn("[WA翻译] 未找到输入框", debugEditable()); return; }
+        const originalText = (input.innerText || input.textContent || "").trim();
+        if (!originalText) return;
+        const setting = getChatSetting(getCurrentChatId());
+        if (setting.sendTo === "off") { console.debug("[WA翻译] 发送翻译=关闭，放行原文"); return; }
+        if (sending) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        sending = true;
+        openConfirmDialog(originalText, setting.sendTo, input);
+        sending = false;
+    }
+
+    function hookSend() {
+        document.addEventListener("keydown", (ev) => {
+            if (ev.key !== "Enter" || ev.shiftKey) return;
+            if (suppressEnter) { suppressEnter = false; return; } // 合成事件放行
+            triggerSendFlow(ev);
         }, true);
 
-        // 诊断：识别是否走了绿色发送按钮（脚本目前只拦回车）
+        // 同时拦截绿色发送按钮点击
         document.addEventListener("click", (ev) => {
             const t = ev.target;
-            if (t && t.closest && t.closest("[data-testid='send'], [aria-label*='Send'], [aria-label*='发送']")) {
-                const input = getInputBox();
-                console.debug("[WA翻译] 检测到发送按钮点击，当前文本=", JSON.stringify((input && (input.innerText || input.textContent) || "").trim()));
+            if (!t || !t.closest) return;
+            if (t.closest("[data-testid='send'], button[aria-label*='Send'], button[aria-label*='发送'], [data-icon='send']")) {
+                triggerSendFlow(ev);
             }
         }, true);
     }
