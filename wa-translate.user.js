@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WA 双向翻译｜右侧控制面板｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      0.6
+// @version      0.7
 // @description  WhatsApp Web 右侧常驻面板：翻译设置、代理端口、可编辑快速回复、版本信息；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
@@ -17,9 +17,9 @@
 (function() {
     'use strict';
 
-    const VERSION = "0.6";
+    const VERSION = "0.7";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
-    const MODEL_ID = "Doubao-Seed-2.2-turbo";
+    const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
     const PANEL_WIDTH = 264;
 
@@ -155,8 +155,13 @@
                 onload(res) {
                     try {
                         const json = JSON.parse(res.responseText);
+                        if (json.error) {
+                            reject(new Error(json.error.message || ("接口错误 " + res.status)));
+                            return;
+                        }
                         const t = json.choices?.[0]?.message?.content?.trim();
-                        resolve(t || "翻译失败");
+                        if (t) { resolve(t); }
+                        else { reject(new Error("返回内容为空 (" + res.status + ")")); }
                     } catch (e) { reject(e); }
                 },
                 onerror: reject,
@@ -185,11 +190,20 @@
     }
 
     // ---------- 消息译文追加（不动原节点） ----------
-    function appendTranslationEl(msgEl, transText) {
+    function alreadyTranslated(el) {
+        let cur = el, depth = 0;
+        while (cur && depth < 4) {
+            if (cur.querySelector && cur.querySelector(".wa-trans-result")) return true;
+            cur = cur.parentElement;
+            depth++;
+        }
+        return false;
+    }
+    function appendTranslationEl(msgEl, transText, isError) {
         if (msgEl.querySelector(".wa-trans-result")) return;
         const wrap = document.createElement("div");
         wrap.className = "wa-trans-result";
-        wrap.style.cssText = 'font-size:12px;color:#666;padding:2px 6px;border-left:3px solid #4285f4;margin-top:4px;';
+        wrap.style.cssText = 'font-size:12px;padding:2px 6px;border-left:3px solid ' + (isError ? '#d93025' : '#4285f4') + ';margin-top:4px;color:' + (isError ? '#d93025' : '#666') + ';';
         wrap.innerText = `译：${transText}`;
         msgEl.appendChild(wrap);
     }
@@ -198,17 +212,19 @@
     function observeMessages() {
         const obs = new MutationObserver(async () => {
             if (!getApiKey()) return;
-            const items = document.querySelectorAll("[data-testid='selectable-text'], .copyable-text");
+            const items = document.querySelectorAll("[data-testid='selectable-text']");
             for (const el of items) {
                 if (seenMsg.has(el)) continue;
+                if (alreadyTranslated(el)) continue;
                 seenMsg.add(el);
                 const raw = el.innerText.trim();
                 if (!raw) continue;
                 try {
                     const cn = await translateText(raw, "zh");
-                    if (cn) appendTranslationEl(el, cn);
+                    appendTranslationEl(el, cn, false);
                 } catch (err) {
                     console.error("接收翻译失败", err);
+                    appendTranslationEl(el, "失败：" + (err.message || err), true);
                 }
             }
         });
