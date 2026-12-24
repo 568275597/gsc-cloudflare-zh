@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      3.5
+// @version      3.6
 // @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    const VERSION = "3.5";
+    const VERSION = "3.6";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
@@ -308,13 +308,16 @@
         let fk = "";
         try { fk = Object.keys(el).find(k => k.startsWith("__reactFiber") || k.startsWith("__reactInternalInstance")) || ""; } catch (e) { return null; }
         let f = el[fk], n = 0;
+        const hit = (v) => {
+            if (v && typeof v === "object" && "__editor" in v) return v.__editor;
+            if (v && typeof v === "object" && "getEditorState" in v) return v;
+            return null;
+        };
         while (f && n++ < 25) {
             const p = f.memoizedProps || {};
-            for (const k of Object.keys(p)) {
-                const v = p[k];
-                if (v && typeof v === "object" && "__editor" in v) return v.__editor;
-                if (v && typeof v === "object" && "getEditorState" in v) return v;
-            }
+            for (const k of Object.keys(p)) { const h = hit(p[k]); if (h) return h; }
+            const st = f.memoizedState;
+            if (st && typeof st === "object") { const h = hit(st); if (h) return h; }
             f = f.return;
         }
         return null;
@@ -327,23 +330,31 @@
         inp.focus();
 
         let edt = null;
-        try { edt = findLexicalEditor(inp); } catch (e) { /* ignore */ }
+        try { edt = findLexicalEditor(inp); } catch (e) { console.warn("[WA翻译] 找实例异常", e); }
+
+        const empty = {"root":{"children":[{"children":[],"direction":null,"format":"","indent":0,"type":"paragraph","version":1}],"direction":null,"format":"","indent":0,"type":"root","version":1}};
+        let cleared = false;
         if (edt && edt.setEditorState && edt.parseEditorState) {
-            try {
-                const empty = {"root":{"children":[{"children":[],"direction":null,"format":"","indent":0,"type":"paragraph","version":1}],"direction":null,"format":"","indent":0,"type":"root","version":1}};
-                edt.setEditorState(edt.parseEditorState(empty));
-            } catch (e) { console.warn("[WA翻译] Lexical 清空失败", e); }
+            try { edt.setEditorState(edt.parseEditorState(empty)); cleared = true; } catch (e) { console.warn("[WA翻译] Lexical 清空失败", e); }
         }
 
-        try { document.execCommand("insertText", false, text); } catch (e) { /* ignore */ }
+        let wrote = false;
+        // 优先走 Lexical 编辑器实例公开方法插入
+        if (edt && typeof edt.insertText === "function") {
+            try { edt.insertText(text); wrote = normText(readInput(inp)) === normText(text); }
+            catch (e) { console.warn("[WA翻译] 实例 insertText 失败", e); }
+        }
+        // 兜底：execCommand 模拟键盘输入
+        if (!wrote) {
+            try { document.execCommand("insertText", false, text); } catch (e) { /* ignore */ }
+        }
 
         const matched = () => normText(readInput(inp)) === normText(text);
         if (!matched()) { inp.innerText = text; fireInput(inp); }
 
-        console.debug("[WA翻译] 填值读回:", JSON.stringify(readInput(inp)), "目标:", JSON.stringify(text),
-            "matched:", matched(), "editor:", !!edt,
-            "testid:", inp.getAttribute("data-testid"), "role:", inp.getAttribute("role"),
-            "cls:", String(inp.className || "").slice(0, 60));
+        console.warn("[WA翻译] 填值读回:", JSON.stringify(readInput(inp)), "目标:", JSON.stringify(text),
+            "matched:", matched(), "editor:", !!edt, "cleared:", cleared, "wrote:", wrote,
+            "edtKeys:", edt ? Object.keys(edt).slice(0, 20).join(",") : "无");
         return true;
     }
     function fillInput(text) { setInputText(text); }
