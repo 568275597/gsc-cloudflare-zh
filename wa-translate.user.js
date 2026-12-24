@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      0.9
+// @version      1.0
 // @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    const VERSION = "0.9";
+    const VERSION = "1.0";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
@@ -145,6 +145,7 @@
                 },
                 data: JSON.stringify({
                     model: MODEL_ID,
+                    thinking: { type: "disabled" },
                     messages: [
                         { role: "system", content: sysPromptFor(targetLang) },
                         { role: "user", content: text }
@@ -178,6 +179,39 @@
         if (!e) return "未知错误";
         if (typeof e === "string") return e;
         return e.message || (e.error && e.error.message) || JSON.stringify(e);
+    }
+
+    // ---------- 本地翻译缓存（刷新不重复翻，省额度） ----------
+    const CACHE_LIMIT = 800;
+    function readCache() {
+        try { return GM_getValue("wa_trans_cache", {}) || {}; }
+        catch (e) { return {}; }
+    }
+    function writeCache(c) { GM_setValue("wa_trans_cache", c); }
+    function cacheKey(targetLang, text) { return targetLang + "::" + text; }
+    function getCached(targetLang, text) {
+        const hit = readCache()[cacheKey(targetLang, text)];
+        return hit && hit.t ? hit.t : null;
+    }
+    function setCached(targetLang, text, translated) {
+        const c = readCache();
+        const keys = Object.keys(c);
+        if (keys.length >= CACHE_LIMIT) {
+            // 淘汰最早写入的一半
+            keys.sort((a, b) => (c[a].at || 0) - (c[b].at || 0));
+            for (let i = 0; i < CACHE_LIMIT / 2; i++) delete c[keys[i]];
+        }
+        c[cacheKey(targetLang, text)] = { t: translated, at: Date.now() };
+        writeCache(c);
+    }
+
+    // 带缓存的翻译：命中本地缓存则不请求接口
+    async function translateCached(text, targetLang) {
+        const cached = getCached(targetLang, text);
+        if (cached) return { text: cached, usage: null, cached: true };
+        const r = await translateText(text, targetLang);
+        setCached(targetLang, text, r.text);
+        return { text: r.text, usage: r.usage, cached: false };
     }
 
     // ---------- 会话标识 ----------
@@ -233,7 +267,7 @@
                 const raw = el.innerText.trim();
                 if (!raw) continue;
                 try {
-                    const r = await translateText(raw, "zh");
+                    const r = await translateCached(raw, "zh");
                     appendTranslationEl(el, r.text, false, r.usage);
                 } catch (err) {
                     console.error("接收翻译失败", err);
@@ -266,7 +300,7 @@
             };
 
             try {
-                const r = await translateText(originalText, setting.sendTo);
+                const r = await translateCached(originalText, setting.sendTo);
                 if (r.text) {
                     input.innerText = r.text;
                     input.dispatchEvent(new Event("input", { bubbles: true }));
