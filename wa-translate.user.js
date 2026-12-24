@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      2.6
+// @version      2.7
 // @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    const VERSION = "2.6";
+    const VERSION = "2.7";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
@@ -530,7 +530,7 @@
         // 弹层
         const popup = document.createElement("div");
         popup.id = "wa-panel-popup";
-        popup.style.cssText = 'position:fixed;left:72px;top:120px;width:256px;background:#fff;border:1px solid #e0e0e0;border-radius:10px;z-index:999999;overflow-y:auto;max-height:75vh;box-shadow:0 4px 16px rgba(0,0,0,.18);font-size:13px;display:none;';
+        popup.style.cssText = 'position:fixed;left:72px;top:120px;right:24px;bottom:24px;width:auto;height:auto;background:#fff;border:1px solid #e0e0e0;border-radius:10px;z-index:999999;overflow-y:auto;box-shadow:0 4px 16px rgba(0,0,0,.18);font-size:13px;display:none;';
         popup.innerHTML = `
             <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 12px 6px;">
                 <span style="font-weight:bold;font-size:14px;">WA 翻译面板</span>
@@ -609,6 +609,9 @@
 
     function renderQuickList(container) {
         container.innerHTML = "";
+        container.style.display = "grid";
+        container.style.gridTemplateColumns = "repeat(2, 1fr)";
+        container.style.gap = "8px";
         const list = getQuickReplies();
         list.forEach((text, idx) => {
             const row = document.createElement("div");
