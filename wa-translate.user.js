@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      3.6
+// @version      3.7
 // @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    const VERSION = "3.6";
+    const VERSION = "3.7";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
@@ -309,8 +309,10 @@
         try { fk = Object.keys(el).find(k => k.startsWith("__reactFiber") || k.startsWith("__reactInternalInstance")) || ""; } catch (e) { return null; }
         let f = el[fk], n = 0;
         const hit = (v) => {
-            if (v && typeof v === "object" && "__editor" in v) return v.__editor;
-            if (v && typeof v === "object" && "getEditorState" in v) return v;
+            if (!v || typeof v !== "object") return null;
+            // 容器对象再解一层：__editor 才是真 Editor 实例
+            if ("__editor" in v && v.__editor && typeof v.__editor === "object") return v.__editor;
+            if ("getEditorState" in v) return v;
             return null;
         };
         while (f && n++ < 25) {
@@ -352,9 +354,13 @@
         const matched = () => normText(readInput(inp)) === normText(text);
         if (!matched()) { inp.innerText = text; fireInput(inp); }
 
+        const protoNames = edt
+            ? Object.getOwnPropertyNames(Object.getPrototypeOf(edt) || {}).filter(x => !x.startsWith("__")).join(",")
+            : "无";
         console.warn("[WA翻译] 填值读回:", JSON.stringify(readInput(inp)), "目标:", JSON.stringify(text),
             "matched:", matched(), "editor:", !!edt, "cleared:", cleared, "wrote:", wrote,
-            "edtKeys:", edt ? Object.keys(edt).slice(0, 20).join(",") : "无");
+            "insertTextType:", edt ? typeof edt.insertText : "无",
+            "proto:", protoNames.slice(0, 200));
         return true;
     }
     function fillInput(text) { setInputText(text); }
@@ -708,7 +714,18 @@
     }
 
     // ---------- 启动 ----------
+    function injectLayoutCSS() {
+        if (document.getElementById("wa-layout-css")) return;
+        const st = document.createElement("style");
+        st.id = "wa-layout-css";
+        st.textContent = `
+            #pane-side, [data-testid="chat-list"], [aria-label="会话列表"], [aria-label="Chat list"] { margin-left: 252px !important; }
+        `;
+        document.documentElement.appendChild(st);
+    }
+
     function boot() {
+        injectLayoutCSS();
         if (!getApiKey()) promptKey();
         buildPanel();
         checkVersion();
