@@ -1,8 +1,8 @@
 // ==UserScript==
-// @name         WA 双向翻译｜会话独立配置｜Key本地保存｜版本自检
+// @name         WA 双向翻译｜右侧控制面板｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      0.5
-// @description  WhatsApp Web 收到消息自动译中文，发送前自动翻译目标语言；API Key 本地保存，启动自检新版本
+// @version      0.6
+// @description  WhatsApp Web 右侧常驻面板：翻译设置、代理端口、可编辑快速回复、版本信息；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
 // @grant        GM_xmlhttpRequest
@@ -17,12 +17,12 @@
 (function() {
     'use strict';
 
-    const VERSION = "0.5";
+    const VERSION = "0.6";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "Doubao-Seed-2.2-turbo";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
+    const PANEL_WIDTH = 264;
 
-    // 发送目标语言映射
     const LANG_MAP = {
         "en": "英文",
         "id": "印尼语",
@@ -31,6 +31,14 @@
         "off": "关闭发送翻译"
     };
     const DEFAULT_SEND_TARGET = "en";
+
+    const DEFAULT_QUICK_REPLIES = [
+        "Hi, this is DAYU from China. We manufacture circular knitting machines. May I know your requirements?",
+        "What machine type and cylinder size are you looking for? I can send the matching catalog.",
+        "You can check our machines on our official website: https://fjdayumachine.xyz/",
+        "Hi, just following up on my last message. Any questions about the machines? I'm glad to help.",
+        "For the model you need, I'll quote the best factory price. Could you share your email for details?"
+    ];
 
     // ---------- 本地存储 ----------
     function getApiKey() { return GM_getValue("wa_trans_api_key", ""); }
@@ -45,6 +53,23 @@
         all[chatId] = { sendTo };
         GM_setValue("wa_chat_settings", all);
     }
+
+    function getProxyStr() { return GM_getValue("wa_proxy", "").trim(); }
+    function saveProxyStr(v) { GM_setValue("wa_proxy", v.trim()); }
+    function parseProxy() {
+        const v = getProxyStr();
+        if (!v) return null;
+        const parts = v.split(":");
+        const host = parts[0];
+        if (!host) return null;
+        return { type: "http", host: host, port: parseInt(parts[1], 10) || 8080 };
+    }
+
+    function getQuickReplies() {
+        const q = GM_getValue("wa_quick_replies", null);
+        return Array.isArray(q) && q.length ? q.slice() : DEFAULT_QUICK_REPLIES.slice();
+    }
+    function saveQuickReplies(list) { GM_setValue("wa_quick_replies", list); }
 
     function promptKey() {
         const oldKey = getApiKey();
@@ -64,7 +89,7 @@
         }
         return false;
     }
-
+    let remoteVer = "";
     function checkVersion() {
         GM_xmlhttpRequest({
             method: "GET",
@@ -72,8 +97,11 @@
             onload(res) {
                 const m = String(res.responseText || '').match(/@version\s+(\S+)/);
                 if (!m) return;
-                if (isNewer(m[1], VERSION)) {
-                    if (confirm(`检测到新版本 v${m[1]}，是否打开更新页面？`)) {
+                remoteVer = m[1];
+                const verEl = document.getElementById("wa-ver-remote");
+                if (verEl) verEl.textContent = "远程 v" + remoteVer;
+                if (isNewer(remoteVer, VERSION)) {
+                    if (confirm(`检测到新版本 v${remoteVer}，是否打开更新页面？`)) {
                         window.open(REMOTE_JS_URL, "_blank");
                     }
                 }
@@ -82,7 +110,6 @@
         });
     }
 
-    // 刚升级时提示一次
     function showUpgradeToastIfNeeded() {
         const last = GM_getValue("wa_last_ver", "");
         if (last && isNewer(VERSION, last)) {
@@ -109,7 +136,7 @@
         return new Promise((resolve, reject) => {
             const apiKey = getApiKey();
             if (!apiKey) { reject(new Error("未配置 API Key")); return; }
-            GM_xmlhttpRequest({
+            const opts = {
                 method: "POST",
                 url: API_URL,
                 headers: {
@@ -134,7 +161,10 @@
                 },
                 onerror: reject,
                 ontimeout: reject
-            });
+            };
+            const px = parseProxy();
+            if (px) opts.proxy = px; // 仅 Firefox 生效；Chrome/Edge 需在浏览器/油猴全局代理中配置
+            GM_xmlhttpRequest(opts);
         });
     }
 
@@ -142,6 +172,16 @@
     function getCurrentChatId() {
         const header = document.querySelector("header [data-testid='conversation-header'] span");
         return header?.innerText?.trim() || "default";
+    }
+
+    function getInputBox() {
+        return document.querySelector("div[contenteditable][role='textbox'], [data-testid='compose-box'] div[contenteditable]");
+    }
+    function fillInput(text) {
+        const inp = getInputBox();
+        if (!inp) return;
+        inp.innerText = text;
+        inp.dispatchEvent(new Event("input", { bubbles: true }));
     }
 
     // ---------- 消息译文追加（不动原节点） ----------
@@ -180,7 +220,7 @@
     function hookSend() {
         document.addEventListener("keydown", async (ev) => {
             if (ev.key !== "Enter" || ev.shiftKey) return;
-            const input = document.querySelector("[data-testid='compose-box'] div[contenteditable], div[contenteditable][role='textbox']");
+            const input = getInputBox();
             if (!input) return;
             const originalText = input.innerText.trim();
             if (!originalText) return;
@@ -211,46 +251,136 @@
         }, true);
     }
 
-    // ---------- 配置面板 ----------
+    // ---------- 右侧常驻控制面板 ----------
     function buildPanel() {
-        const panel = document.createElement("div");
-        panel.id = "wa-trans-panel";
-        panel.style.cssText = 'position:fixed;top:120px;right:16px;background:#fff;border:1px solid #ccc;padding:8px;z-index:999999;font-size:13px;border-radius:6px;box-shadow:0 2px 8px #00000022;user-select:none;';
-        panel.innerHTML = `
-            <div style="margin-bottom:6px;font-weight:bold;">本会话发送目标</div>
-            <select id="wa-trans-select" style="width:100%;padding:4px;margin-bottom:6px;"></select>
-            <button id="wa-set-key-btn" style="width:100%;padding:3px;">修改 API Key</button>
-        `;
-        document.body.appendChild(panel);
+        if (document.getElementById("wa-side-bar")) return;
 
-        const sel = panel.querySelector("#wa-trans-select");
+        // 聊天主区收窄，给侧栏让位
+        const main = document.querySelector("#main");
+        if (main) main.style.marginRight = PANEL_WIDTH + "px";
+
+        const bar = document.createElement("div");
+        bar.id = "wa-side-bar";
+        bar.style.cssText = `position:fixed;top:0;right:0;bottom:0;width:${PANEL_WIDTH}px;background:#fff;border-left:1px solid #e0e0e0;z-index:999998;overflow-y:auto;box-shadow:-2px 0 8px rgba(0,0,0,.08);font-size:13px;`;
+        bar.innerHTML = `
+            <div style="padding:12px 12px 6px;font-weight:bold;font-size:14px;">WA 翻译面板</div>
+
+            <div style="padding:8px 12px;border-top:1px solid #f0f0f0;">
+                <div style="color:#888;font-size:12px;margin-bottom:6px;">插件版本</div>
+                <div style="display:flex;justify-content:space-between;align-items:center;">
+                    <span>本地 v${VERSION}</span>
+                    <span id="wa-ver-remote" style="color:#888;">远程检测中…</span>
+                </div>
+            </div>
+
+            <div style="padding:8px 12px;border-top:1px solid #f0f0f0;">
+                <div style="color:#888;font-size:12px;margin-bottom:6px;">翻译设置（本会话）</div>
+                <select id="wa-trans-select" style="width:100%;padding:5px;margin-bottom:6px;"></select>
+                <button id="wa-set-key-btn" style="width:100%;padding:5px;">修改 API Key</button>
+            </div>
+
+            <div style="padding:8px 12px;border-top:1px solid #f0f0f0;">
+                <div style="color:#888;font-size:12px;margin-bottom:6px;">代理端口（host:port）</div>
+                <input id="wa-proxy-input" type="text" placeholder="如 127.0.0.1:7897" style="width:100%;padding:5px;box-sizing:border-box;" />
+                <div style="color:#aaa;font-size:11px;margin-top:4px;line-height:1.4;">仅 Firefox 脚本内代理生效；Chrome/Edge 请在浏览器/油猴全局代理中配置。</div>
+            </div>
+
+            <div style="padding:8px 12px;border-top:1px solid #f0f0f0;">
+                <div style="color:#888;font-size:12px;margin-bottom:6px;">快速回复（点击填入，铅笔可改）</div>
+                <div id="wa-quick-list"></div>
+            </div>
+        `;
+        document.body.appendChild(bar);
+
+        // 语言下拉
+        const sel = bar.querySelector("#wa-trans-select");
         Object.entries(LANG_MAP).forEach(([val, name]) => {
             const opt = document.createElement("option");
             opt.value = val;
             opt.innerText = name;
             sel.appendChild(opt);
         });
-
-        function refreshSel() {
-            sel.value = getChatSetting(getCurrentChatId()).sendTo;
-        }
+        function refreshSel() { sel.value = getChatSetting(getCurrentChatId()).sendTo; }
         sel.onchange = () => setChatSetting(getCurrentChatId(), sel.value);
-        panel.querySelector("#wa-set-key-btn").onclick = () => promptKey();
+        bar.querySelector("#wa-set-key-btn").onclick = () => promptKey();
 
+        // 代理输入
+        const proxyInput = bar.querySelector("#wa-proxy-input");
+        proxyInput.value = getProxyStr();
+        proxyInput.onchange = () => saveProxyStr(proxyInput.value);
+
+        // 快速回复列表
+        renderQuickList(bar.querySelector("#wa-quick-list"));
+
+        // 切换聊天时刷新语言下拉
         const headerObs = new MutationObserver(() => refreshSel());
         headerObs.observe(document.body, { childList: true, subtree: true });
         refreshSel();
     }
 
-    function boot() {
-        if (!getApiKey()) promptKey();
-        checkVersion();
-        showUpgradeToastIfNeeded();
-        buildPanel();
-        hookSend();
-        observeMessages();
-        console.log("✅ WA 双向翻译脚本 v" + VERSION + " 加载完毕");
+    function renderQuickList(container) {
+        container.innerHTML = "";
+        const list = getQuickReplies();
+        list.forEach((text, idx) => {
+            const row = document.createElement("div");
+            row.style.cssText = 'display:flex;gap:6px;align-items:flex-start;margin-bottom:6px;';
+
+            const btn = document.createElement("button");
+            btn.textContent = text.length > 42 ? text.slice(0, 42) + "…" : text;
+            btn.title = text;
+            btn.style.cssText = 'flex:1;text-align:left;padding:6px 8px;border:1px solid #ddd;border-radius:6px;background:#f7f7f7;cursor:pointer;line-height:1.3;';
+            btn.onclick = () => fillInput(text);
+
+            const edit = document.createElement("button");
+            edit.textContent = "✎";
+            edit.title = "编辑这条话术";
+            edit.style.cssText = 'flex:none;padding:6px 8px;border:1px solid #ddd;border-radius:6px;background:#fff;cursor:pointer;';
+            edit.onclick = () => {
+                const next = prompt("编辑快速回复话术：", text);
+                if (next === null) return;
+                const arr = getQuickReplies();
+                arr[idx] = next.trim();
+                saveQuickReplies(arr);
+                renderQuickList(container);
+            };
+
+            row.appendChild(btn);
+            row.appendChild(edit);
+            container.appendChild(row);
+        });
+
+        const addBtn = document.createElement("button");
+        addBtn.textContent = "+ 新增话术";
+        addBtn.style.cssText = 'width:100%;padding:5px;margin-top:2px;border:1px dashed #ccc;border-radius:6px;background:#fff;cursor:pointer;';
+        addBtn.onclick = () => {
+            const next = prompt("输入新话术：", "");
+            if (next === null || !next.trim()) return;
+            const arr = getQuickReplies();
+            arr.push(next.trim());
+            saveQuickReplies(arr);
+            renderQuickList(container);
+        };
+        container.appendChild(addBtn);
     }
 
-    setTimeout(boot, 2500);
+    // ---------- 启动 ----------
+    function boot() {
+        if (!getApiKey()) promptKey();
+        buildPanel();
+        checkVersion();
+        showUpgradeToastIfNeeded();
+        hookSend();
+        observeMessages();
+        console.log("✅ WA 双向翻译面板 v" + VERSION + " 加载完毕");
+    }
+
+    // 防止 WA 重绘把面板抹掉
+    const keepAlive = new MutationObserver(() => {
+        if (!document.getElementById("wa-side-bar")) buildPanel();
+    });
+
+    setTimeout(() => {
+        boot();
+        keepAlive.observe(document.body, { childList: true, subtree: true });
+    }, 2500);
 })();
