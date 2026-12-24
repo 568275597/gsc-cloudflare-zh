@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      3.0
+// @version      3.1
 // @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    const VERSION = "3.0";
+    const VERSION = "3.1";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
@@ -316,9 +316,7 @@
             if(!q) q=document.querySelector("footer [contenteditable]");
             if(!q) return;
             q.focus();
-            var r=document.createRange(); r.selectNodeContents(q);
-            var s=window.getSelection(); s.removeAllRanges(); s.addRange(r);
-            document.execCommand("delete",false,null);
+            q.innerHTML = "";
             document.execCommand("insertText",false,${JSON.stringify(text)});
         })();`;
         try { injectMainWorld(code); } catch (e) { /* ignore */ }
@@ -581,41 +579,37 @@
         // 弹层
         const popup = document.createElement("div");
         popup.id = "wa-panel-popup";
-        popup.style.cssText = 'position:fixed;left:72px;top:120px;right:24px;bottom:24px;width:auto;height:auto;background:#fff;border:1px solid #e0e0e0;border-radius:10px;z-index:999999;overflow-y:auto;box-shadow:0 4px 16px rgba(0,0,0,.18);font-size:13px;display:none;';
+        popup.style.cssText = 'position:fixed;left:14px;top:120px;right:auto;bottom:24px;width:252px;height:auto;background:#fff;border:1px solid #e0e0e0;border-radius:10px;z-index:999999;overflow-y:auto;box-shadow:0 4px 16px rgba(0,0,0,.18);font-size:13px;display:none;';
         popup.innerHTML = `
             <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 12px 6px;">
                 <span style="font-weight:bold;font-size:14px;">WA 翻译面板</span>
                 <button id="wa-popup-close" title="关闭" style="border:none;background:none;cursor:pointer;font-size:16px;color:#888;">✕</button>
             </div>
 
-            <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;padding:10px 12px;">
-                <div style="border:1px solid #eee;border-radius:8px;padding:10px;">
-                    <div style="color:#888;font-size:12px;margin-bottom:6px;">插件版本</div>
-                    <div>本地 v${VERSION}</div>
-                    <div id="wa-ver-remote" style="color:#1a73e8;cursor:pointer;text-decoration:underline;font-size:12px;" title="点击检查更新">远程检测中…</div>
-                </div>
-                <div style="border:1px solid #eee;border-radius:8px;padding:10px;">
-                    <div style="color:#888;font-size:12px;margin-bottom:6px;">API Key</div>
-                    <button id="wa-set-key-btn" style="width:100%;padding:5px;">修改 API Key</button>
-                </div>
-                <div style="border:1px solid #eee;border-radius:8px;padding:10px;">
-                    <div style="color:#888;font-size:12px;margin-bottom:6px;">发送语言（当前会话）</div>
-                    <select id="wa-trans-select" style="width:100%;padding:5px;"></select>
-                </div>
-                <div style="border:1px solid #eee;border-radius:8px;padding:10px;">
-                    <div style="color:#888;font-size:12px;margin-bottom:6px;">代理端口（host:port）</div>
-                    <input id="wa-proxy-input" type="text" placeholder="如 127.0.0.1:7897" style="width:100%;padding:5px;box-sizing:border-box;" />
-                </div>
+            <div style="padding:8px 12px;border-top:1px solid #f0f0f0;">
+                <div style="color:#888;font-size:12px;margin-bottom:6px;">发送语言（当前会话）</div>
+                <select id="wa-trans-select" style="width:100%;padding:5px;"></select>
             </div>
 
-            <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:10px;padding:0 12px 12px;">
-                <div style="border:1px solid #eee;border-radius:8px;padding:10px;min-height:220px;">
-                    <div style="color:#888;font-size:12px;margin-bottom:6px;">快速回复（点击填入，铅笔可改）</div>
-                    <div id="wa-quick-list"></div>
-                </div>
-                <div style="border:1px dashed #ddd;border-radius:8px;padding:10px;min-height:220px;color:#aaa;display:flex;align-items:center;justify-content:center;text-align:center;">
-                    自动回复 / 素材库（预留位）
-                </div>
+            <div style="padding:8px 12px;border-top:1px solid #f0f0f0;">
+                <div style="color:#888;font-size:12px;margin-bottom:6px;">代理端口（host:port）</div>
+                <input id="wa-proxy-input" type="text" placeholder="如 127.0.0.1:7897" style="width:100%;padding:5px;box-sizing:border-box;" />
+            </div>
+
+            <div style="padding:8px 12px;border-top:1px solid #f0f0f0;">
+                <div style="color:#888;font-size:12px;margin-bottom:6px;">API Key</div>
+                <button id="wa-set-key-btn" style="width:100%;padding:5px;">修改 API Key</button>
+            </div>
+
+            <div style="padding:8px 12px;border-top:1px solid #f0f0f0;">
+                <div style="color:#888;font-size:12px;margin-bottom:6px;">检测版本</div>
+                <div>本地 v${VERSION}</div>
+                <div id="wa-ver-remote" style="color:#1a73e8;cursor:pointer;text-decoration:underline;font-size:12px;" title="点击检查更新">远程检测中…</div>
+            </div>
+
+            <div style="padding:8px 12px 12px;border-top:1px solid #f0f0f0;">
+                <div style="color:#888;font-size:12px;margin-bottom:6px;">快速回复（点击填入，铅笔可改）</div>
+                <div id="wa-quick-list"></div>
             </div>
         `;
 
@@ -664,8 +658,8 @@
 
     function renderQuickList(container) {
         container.innerHTML = "";
-        container.style.display = "grid";
-        container.style.gridTemplateColumns = "repeat(2, 1fr)";
+        container.style.display = "flex";
+        container.style.flexDirection = "column";
         container.style.gap = "8px";
         const list = getQuickReplies();
         list.forEach((text, idx) => {
