@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      1.4
+// @version      1.5
 // @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    const VERSION = "1.4";
+    const VERSION = "1.5";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
@@ -231,9 +231,28 @@
     }
 
     function getInputBox() {
-        return document.querySelector(
-            "div[contenteditable][role='textbox'], [data-testid='compose-box'] div[contenteditable], footer div[contenteditable], [contenteditable='true'][role='textbox']"
-        );
+        const sels = [
+            "footer [contenteditable][role='textbox']",
+            "[data-testid='compose-box'] [contenteditable]",
+            "[data-testid='message-text-editor']",
+            "div[contenteditable][role='textbox']",
+            "[contenteditable='true'][role='textbox']",
+            "footer div[contenteditable]"
+        ];
+        for (const s of sels) {
+            const list = document.querySelectorAll(s);
+            if (list.length) return list[list.length - 1];
+        }
+        const all = [...document.querySelectorAll("div[contenteditable], [contenteditable='true']")];
+        return all[all.length - 1] || null;
+    }
+    function debugEditable() {
+        return [...document.querySelectorAll("[contenteditable]")].map(e => ({
+            testid: e.getAttribute("data-testid"),
+            role: e.getAttribute("role"),
+            ce: e.getAttribute("contenteditable"),
+            cls: String(e.className || "").slice(0, 50)
+        }));
     }
     // 用真实输入事件填值，确保 WA 编辑器内部状态同步；execCommand 不可用时兜底 innerText
     function setInputText(text) {
@@ -338,7 +357,7 @@
             if (ev.key !== "Enter" || ev.shiftKey) return;
             if (suppressEnter) { suppressEnter = false; return; } // 合成事件，直接放行给 WA
             const input = getInputBox();
-            if (!input) return;
+            if (!input) { console.warn("[WA翻译] 未找到输入框，已放行本次回车。可编辑框：", debugEditable()); return; }
             const originalText = input.innerText.trim();
             if (!originalText) return;
 
