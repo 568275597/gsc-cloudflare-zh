@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      2.8
+// @version      2.9
 // @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    const VERSION = "2.8";
+    const VERSION = "2.9";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
@@ -200,7 +200,24 @@
         setTimeout(() => t.remove(), 4000);
     }
 
-    // ---------- 本地翻译缓存（刷新不重复翻，省额度） ----------
+    function fallbackCopy(text) {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand("copy"); showToast("译文已复制"); }
+        catch (e) { showToast("复制失败", true); }
+        ta.remove();
+    }
+    function copyText(text) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(() => showToast("译文已复制")).catch(() => fallbackCopy(text));
+        } else {
+            fallbackCopy(text);
+        }
+    }
     const CACHE_LIMIT = 800;
     function readCache() {
         try { return GM_getValue("wa_trans_cache", {}) || {}; }
@@ -278,27 +295,36 @@
         inp.dispatchEvent(ev);
     }
 
-    // 多方法级联回填：execCommand 插入 → paste 事件 → beforeinput + 直接赋值，前一种不生效自动换下一种
+    // 主世界注入执行（隔离世界 focus/选区不作用于主世界编辑器，execCommand 会静默失败）
+    function injectMainWorld(code) {
+        const s = document.createElement("script");
+        s.textContent = code;
+        document.documentElement.appendChild(s);
+        s.remove();
+    }
+
+    // 多方法级联回填：主世界注入 insertText → paste 事件 → 直接赋值兜底
     function setInputText(text) {
         const inp = getInputBox();
         if (!inp) return false;
         inp.focus();
+        const testid = inp.getAttribute("data-testid") || "";
 
-        // 全选现有内容，插入即替换选区
-        try {
-            const sel = window.getSelection();
-            const range = document.createRange();
-            range.selectNodeContents(inp);
-            sel.removeAllRanges();
-            sel.addRange(range);
-        } catch (e) { /* ignore */ }
+        // 方法 A：注入主世界，聚焦+选区+insertText 替换
+        const code = `(function(){
+            var q=document.querySelector(${JSON.stringify(testid ? "[data-testid='" + testid + "']" : "footer [contenteditable]")});
+            if(!q) q=document.querySelector("footer [contenteditable]");
+            if(!q) return;
+            q.focus();
+            var r=document.createRange(); r.selectNodeContents(q);
+            var s=window.getSelection(); s.removeAllRanges(); s.addRange(r);
+            document.execCommand("insertText",false,${JSON.stringify(text)});
+        })();`;
+        try { injectMainWorld(code); } catch (e) { /* ignore */ }
 
         const matched = () => normText(readInput(inp)) === normText(text);
 
-        // 方法 A：execCommand insertText
-        try { document.execCommand("insertText", false, text); } catch (e) { /* ignore */ }
-
-        // 方法 B：paste 事件（Lexical/ProseMirror 常读 clipboardData）
+        // 方法 B：paste 事件（编辑器常读 clipboardData，不依赖选区）
         if (!matched()) {
             try {
                 const dt = new DataTransfer();
@@ -446,12 +472,18 @@
         bar.innerHTML =
             '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">' +
               '<span style="color:#888;font-size:12px;">译文预览（回车发送 · Esc 取消）</span>' +
-              '<button id="wa-preview-cancel" title="取消" style="border:none;background:none;color:#888;cursor:pointer;font-size:13px;">✕</button>' +
+              '<span style="display:flex;gap:8px;align-items:center;">' +
+                '<button id="wa-preview-copy" title="复制译文" style="border:1px solid #cfe0ff;background:#fff;color:#1a73e8;border-radius:6px;padding:2px 8px;cursor:pointer;font-size:12px;">📋 复制译文</button>' +
+                '<button id="wa-preview-cancel" title="取消" style="border:none;background:none;color:#888;cursor:pointer;font-size:13px;">✕</button>' +
+              '</span>' +
             '</div>' +
             '<div id="wa-preview-text" style="font-size:14px;color:#111;white-space:pre-wrap;word-break:break-word;"></div>' +
             '<div id="wa-preview-meta" style="color:#888;font-size:11px;margin-top:4px;"></div>';
         mountPreviewBar(bar);
         bar.querySelector("#wa-preview-cancel").onclick = cancelPreview;
+        bar.querySelector("#wa-preview-copy").onclick = () => {
+            if (pendingPreview) copyText(pendingPreview.target);
+        };
         return bar;
     }
 
