@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      1.2
+// @version      1.3
 // @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    const VERSION = "1.2";
+    const VERSION = "1.3";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
@@ -250,6 +250,17 @@
         }
         return false;
     }
+    // 自己发出的消息（右侧气泡），不再反向译回中文
+    function isOutgoing(el) {
+        let cur = el, depth = 0;
+        while (cur && depth < 6) {
+            const cls = cur.className && String(cur.className);
+            if (cls && /message-out|messageOut|outgoing/i.test(cls)) return true;
+            cur = cur.parentElement;
+            depth++;
+        }
+        return false;
+    }
     function appendTranslationEl(msgEl, transText, isError, usage) {
         if (msgEl.querySelector(".wa-trans-result")) return;
         const wrap = document.createElement("div");
@@ -276,6 +287,7 @@
                 seenMsg.add(el);
                 const raw = el.innerText.trim();
                 if (!raw) continue;
+                if (isOutgoing(el)) continue; // 自己发出的消息不反向翻译
                 if (hasChinese(raw)) continue; // 本身已是中文，不再翻译
                 try {
                     const r = await translateCached(raw, "zh");
