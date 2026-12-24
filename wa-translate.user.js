@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      1.1
+// @version      1.2
 // @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    const VERSION = "1.1";
+    const VERSION = "1.2";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
@@ -364,9 +364,10 @@
             </div>
 
             <div style="padding:8px 12px;border-top:1px solid #f0f0f0;">
-                <div style="color:#888;font-size:12px;margin-bottom:6px;">翻译设置（本会话）</div>
-                <select id="wa-trans-select" style="width:100%;padding:5px;margin-bottom:6px;"></select>
-                <button id="wa-set-key-btn" style="width:100%;padding:5px;">修改 API Key</button>
+                <div style="color:#888;font-size:12px;margin-bottom:6px;">发送语言（当前会话）</div>
+                <select id="wa-trans-select" style="width:100%;padding:5px;"></select>
+                <div style="color:#aaa;font-size:11px;margin-top:4px;line-height:1.4;">你写中文，按所选语言翻译后再发送；选「关闭发送翻译」则原样发出。</div>
+                <button id="wa-set-key-btn" style="width:100%;padding:5px;margin-top:6px;">修改 API Key</button>
             </div>
 
             <div style="padding:8px 12px;border-top:1px solid #f0f0f0;">
