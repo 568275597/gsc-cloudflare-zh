@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      3.3
+// @version      3.4
 // @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    const VERSION = "3.3";
+    const VERSION = "3.4";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
@@ -303,52 +303,47 @@
         s.remove();
     }
 
-    // 回填：注入主世界一次性完成 清空选区 + 删除旧内容 + insertText 替换，不在隔离世界重复写入
+    // 沿 React fiber 找 Lexical 编辑器实例（__editor）
+    function findLexicalEditor(el) {
+        let fk = "";
+        try { fk = Object.keys(el).find(k => k.startsWith("__reactFiber") || k.startsWith("__reactInternalInstance")) || ""; } catch (e) { return null; }
+        let f = el[fk], n = 0;
+        while (f && n++ < 25) {
+            const p = f.memoizedProps || {};
+            for (const k of Object.keys(p)) {
+                const v = p[k];
+                if (v && typeof v === "object" && "__editor" in v) return v.__editor;
+                if (v && typeof v === "object" && "getEditorState" in v) return v;
+            }
+            f = f.return;
+        }
+        return null;
+    }
+
+    // 回填：隔离世界直接找 Lexical 实例清空，再 insertText 写入（主世界 inline script 被 WA CSP 拦截，不可用）
     function setInputText(text) {
         const inp = getInputBox();
         if (!inp) return false;
         inp.focus();
-        const testid = inp.getAttribute("data-testid") || "";
-        const sel = testid ? "[data-testid='" + testid + "']" : "footer [contenteditable]";
 
-        const code = `(function(){
-            var q=document.querySelector(${JSON.stringify(sel)});
-            if(!q) q=document.querySelector("footer [contenteditable]");
-            if(!q) return;
-            // 沿 React fiber 找 Lexical 编辑器实例
-            var fk=Object.keys(q).find(function(k){return k.indexOf("__reactFiber")===0||k.indexOf("__reactInternalInstance")===0;});
-            var edt=null, f=q[fk], n=0;
-            while(f&&n++<25){
-                var p=f.memoizedProps||{};
-                var keys=Object.keys(p);
-                for(var i=0;i<keys.length;i++){
-                    var v=p[keys[i]];
-                    if(v&&typeof v==="object"&&"__editor" in v){ edt=v.__editor; break; }
-                    if(v&&typeof v==="object"&&"getEditorState" in v){ edt=v; break; }
-                }
-                if(edt) break;
-                f=f.return;
-            }
-            q.focus();
-            if(edt&&edt.setEditorState&&edt.parseEditorState){
-                var empty={"root":{"children":[{"children":[],"direction":null,"format":"","indent":0,"type":"paragraph","version":1}],"direction":null,"format":"","indent":0,"type":"root","version":1}};
+        let edt = null;
+        try { edt = findLexicalEditor(inp); } catch (e) { /* ignore */ }
+        if (edt && edt.setEditorState && edt.parseEditorState) {
+            try {
+                const empty = {"root":{"children":[{"children":[],"direction":null,"format":"","indent":0,"type":"paragraph","version":1}],"direction":null,"format":"","indent":0,"type":"root","version":1}};
                 edt.setEditorState(edt.parseEditorState(empty));
-            }
-            document.execCommand("insertText",false,${JSON.stringify(text)});
-        })();`;
-        try { injectMainWorld(code); } catch (e) { /* ignore */ }
-
-        const matched = () => normText(readInput(inp)) === normText(text);
-
-        // 兜底：主世界写入未生效时，直接赋值并派发 input
-        if (!matched()) {
-            inp.innerText = text;
-            fireInput(inp);
+            } catch (e) { console.warn("[WA翻译] Lexical 清空失败", e); }
         }
 
+        try { document.execCommand("insertText", false, text); } catch (e) { /* ignore */ }
+
+        const matched = () => normText(readInput(inp)) === normText(text);
+        if (!matched()) { inp.innerText = text; fireInput(inp); }
+
         console.debug("[WA翻译] 填值读回:", JSON.stringify(readInput(inp)), "目标:", JSON.stringify(text),
-            "matched:", matched(), "testid:", inp.getAttribute("data-testid"), "role:", inp.getAttribute("role"),
-            "tab:", inp.getAttribute("data-tab"), "cls:", String(inp.className || "").slice(0, 60));
+            "matched:", matched(), "editor:", !!edt,
+            "testid:", inp.getAttribute("data-testid"), "role:", inp.getAttribute("role"),
+            "cls:", String(inp.className || "").slice(0, 60));
         return true;
     }
     function fillInput(text) { setInputText(text); }
@@ -620,8 +615,10 @@
 
             <div style="padding:8px 12px;border-top:1px solid #f0f0f0;">
                 <div style="color:#888;font-size:12px;margin-bottom:6px;">检测版本</div>
-                <div>本地 v${VERSION}</div>
-                <div id="wa-ver-remote" style="color:#1a73e8;cursor:pointer;text-decoration:underline;font-size:12px;" title="点击检查更新">远程检测中…</div>
+                <div style="display:flex;gap:8px;align-items:center;">
+                    <span>本地 v${VERSION}</span>
+                    <span id="wa-ver-remote" style="color:#1a73e8;cursor:pointer;text-decoration:underline;font-size:12px;" title="点击检查更新">远程检测中…</span>
+                </div>
             </div>
 
             <div style="padding:8px 12px 12px;border-top:1px solid #f0f0f0;">
