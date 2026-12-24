@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      2.9
+// @version      3.0
 // @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    const VERSION = "2.9";
+    const VERSION = "3.0";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
@@ -303,41 +303,30 @@
         s.remove();
     }
 
-    // 多方法级联回填：主世界注入 insertText → paste 事件 → 直接赋值兜底
+    // 回填：注入主世界一次性完成 清空选区 + 删除旧内容 + insertText 替换，不在隔离世界重复写入
     function setInputText(text) {
         const inp = getInputBox();
         if (!inp) return false;
         inp.focus();
         const testid = inp.getAttribute("data-testid") || "";
+        const sel = testid ? "[data-testid='" + testid + "']" : "footer [contenteditable]";
 
-        // 方法 A：注入主世界，聚焦+选区+insertText 替换
         const code = `(function(){
-            var q=document.querySelector(${JSON.stringify(testid ? "[data-testid='" + testid + "']" : "footer [contenteditable]")});
+            var q=document.querySelector(${JSON.stringify(sel)});
             if(!q) q=document.querySelector("footer [contenteditable]");
             if(!q) return;
             q.focus();
             var r=document.createRange(); r.selectNodeContents(q);
             var s=window.getSelection(); s.removeAllRanges(); s.addRange(r);
+            document.execCommand("delete",false,null);
             document.execCommand("insertText",false,${JSON.stringify(text)});
         })();`;
         try { injectMainWorld(code); } catch (e) { /* ignore */ }
 
         const matched = () => normText(readInput(inp)) === normText(text);
 
-        // 方法 B：paste 事件（编辑器常读 clipboardData，不依赖选区）
+        // 兜底：主世界写入未生效时，直接赋值并派发 input
         if (!matched()) {
-            try {
-                const dt = new DataTransfer();
-                dt.setData("text/plain", text);
-                inp.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
-            } catch (e) { /* ignore */ }
-        }
-
-        // 方法 C：beforeinput 事件 + 直接赋值兜底
-        if (!matched()) {
-            try {
-                inp.dispatchEvent(new InputEvent("beforeinput", { inputType: "insertReplacementText", data: text, bubbles: true, cancelable: true }));
-            } catch (e) { /* ignore */ }
             inp.innerText = text;
             fireInput(inp);
         }
@@ -599,30 +588,34 @@
                 <button id="wa-popup-close" title="关闭" style="border:none;background:none;cursor:pointer;font-size:16px;color:#888;">✕</button>
             </div>
 
-            <div style="padding:8px 12px;border-top:1px solid #f0f0f0;">
-                <div style="color:#888;font-size:12px;margin-bottom:6px;">插件版本</div>
-                <div style="display:flex;justify-content:space-between;align-items:center;">
-                    <span>本地 v${VERSION}</span>
-                    <span id="wa-ver-remote" style="color:#1a73e8;cursor:pointer;text-decoration:underline;" title="点击检查更新">远程检测中…</span>
+            <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;padding:10px 12px;">
+                <div style="border:1px solid #eee;border-radius:8px;padding:10px;">
+                    <div style="color:#888;font-size:12px;margin-bottom:6px;">插件版本</div>
+                    <div>本地 v${VERSION}</div>
+                    <div id="wa-ver-remote" style="color:#1a73e8;cursor:pointer;text-decoration:underline;font-size:12px;" title="点击检查更新">远程检测中…</div>
+                </div>
+                <div style="border:1px solid #eee;border-radius:8px;padding:10px;">
+                    <div style="color:#888;font-size:12px;margin-bottom:6px;">API Key</div>
+                    <button id="wa-set-key-btn" style="width:100%;padding:5px;">修改 API Key</button>
+                </div>
+                <div style="border:1px solid #eee;border-radius:8px;padding:10px;">
+                    <div style="color:#888;font-size:12px;margin-bottom:6px;">发送语言（当前会话）</div>
+                    <select id="wa-trans-select" style="width:100%;padding:5px;"></select>
+                </div>
+                <div style="border:1px solid #eee;border-radius:8px;padding:10px;">
+                    <div style="color:#888;font-size:12px;margin-bottom:6px;">代理端口（host:port）</div>
+                    <input id="wa-proxy-input" type="text" placeholder="如 127.0.0.1:7897" style="width:100%;padding:5px;box-sizing:border-box;" />
                 </div>
             </div>
 
-            <div style="padding:8px 12px;border-top:1px solid #f0f0f0;">
-                <div style="color:#888;font-size:12px;margin-bottom:6px;">发送语言（当前会话）</div>
-                <select id="wa-trans-select" style="width:100%;padding:5px;"></select>
-                <div style="color:#aaa;font-size:11px;margin-top:4px;line-height:1.4;">你写中文，按所选语言翻译后再发送；选「关闭发送翻译」则原样发出。</div>
-                <button id="wa-set-key-btn" style="width:100%;padding:5px;margin-top:6px;">修改 API Key</button>
-            </div>
-
-            <div style="padding:8px 12px;border-top:1px solid #f0f0f0;">
-                <div style="color:#888;font-size:12px;margin-bottom:6px;">代理端口（host:port）</div>
-                <input id="wa-proxy-input" type="text" placeholder="如 127.0.0.1:7897" style="width:100%;padding:5px;box-sizing:border-box;" />
-                <div style="color:#aaa;font-size:11px;margin-top:4px;line-height:1.4;">仅 Firefox 脚本内代理生效；Chrome/Edge 请在浏览器/油猴全局代理中配置。</div>
-            </div>
-
-            <div style="padding:8px 12px 12px;border-top:1px solid #f0f0f0;">
-                <div style="color:#888;font-size:12px;margin-bottom:6px;">快速回复（点击填入，铅笔可改）</div>
-                <div id="wa-quick-list"></div>
+            <div style="display:grid;grid-template-columns:repeat(2,1fr);gap:10px;padding:0 12px 12px;">
+                <div style="border:1px solid #eee;border-radius:8px;padding:10px;min-height:220px;">
+                    <div style="color:#888;font-size:12px;margin-bottom:6px;">快速回复（点击填入，铅笔可改）</div>
+                    <div id="wa-quick-list"></div>
+                </div>
+                <div style="border:1px dashed #ddd;border-radius:8px;padding:10px;min-height:220px;color:#aaa;display:flex;align-items:center;justify-content:center;text-align:center;">
+                    自动回复 / 素材库（预留位）
+                </div>
             </div>
         `;
 
