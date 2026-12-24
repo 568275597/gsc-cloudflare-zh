@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      3.9
+// @version      4.0
 // @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    const VERSION = "3.9";
+    const VERSION = "4.0";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
@@ -55,7 +55,12 @@
 
     function getProxyStr() { return GM_getValue("wa_proxy", "").trim(); }
     function saveProxyStr(v) { GM_setValue("wa_proxy", v.trim()); }
+    function getProxyEnabled() { return GM_getValue("wa_proxy_enabled", "0") === "1"; }
+    function setProxyEnabled(b) { GM_setValue("wa_proxy_enabled", b ? "1" : "0"); }
+    function getTransEnabled() { return GM_getValue("wa_trans_enabled", "1") === "1"; }
+    function setTransEnabled(b) { GM_setValue("wa_trans_enabled", b ? "1" : "0"); }
     function parseProxy() {
+        if (!getProxyEnabled()) return null;
         const v = getProxyStr();
         if (!v) return null;
         const parts = v.split(":");
@@ -556,8 +561,9 @@
 
         const originalText = (input.innerText || input.textContent || "").trim();
         if (!originalText) return;
+        if (!getTransEnabled()) { console.debug("[WA翻译] 总开关=关闭，放行原文"); return; }
         const setting = getChatSetting(getCurrentChatId());
-        if (setting.sendTo === "off") { console.debug("[WA翻译] 发送翻译=关闭，放行原文"); return; }
+        if (setting.sendTo === "off") { console.debug("[WA翻译] 本好友翻译=关闭，放行原文"); return; }
         if (sending) { ev.preventDefault(); ev.stopPropagation(); return; } // 翻译中，避免重复回车把原文发出
 
         ev.preventDefault();
@@ -611,13 +617,21 @@
                 <span style="font-weight:bold;font-size:14px;">WA 翻译面板</span>
             </div>
 
+            <div style="padding:8px 12px;border-top:1px solid #f0f0f0;display:flex;align-items:center;justify-content:space-between;">
+                <span style="font-size:13px;">启用发送翻译（总开关）</span>
+                <input id="wa-trans-enabled" type="checkbox" />
+            </div>
+
             <div style="padding:8px 12px;border-top:1px solid #f0f0f0;">
-                <div style="color:#888;font-size:12px;margin-bottom:6px;">发送语言（当前会话）</div>
+                <div style="color:#888;font-size:12px;margin-bottom:6px;">发送语言（当前好友，独立保存）</div>
                 <select id="wa-trans-select" style="width:100%;padding:5px;"></select>
             </div>
 
             <div style="padding:8px 12px;border-top:1px solid #f0f0f0;">
-                <div style="color:#888;font-size:12px;margin-bottom:6px;">代理端口（host:port）</div>
+                <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+                    <span style="color:#888;font-size:12px;">代理（host:port）</span>
+                    <label style="font-size:12px;display:flex;align-items:center;gap:4px;"><input id="wa-proxy-enabled" type="checkbox" /> 启用</label>
+                </div>
                 <input id="wa-proxy-input" type="text" placeholder="如 127.0.0.1:7897" style="width:100%;padding:5px;box-sizing:border-box;" />
             </div>
 
@@ -676,10 +690,18 @@
         document.getElementById("wa-ver-remote").onclick = checkVersion;
         popup.querySelector("#wa-set-key-btn").onclick = () => promptKey();
 
-        // 代理输入
+        // 总开关
+        const transEnabled = popup.querySelector("#wa-trans-enabled");
+        transEnabled.checked = getTransEnabled();
+        transEnabled.onchange = () => setTransEnabled(transEnabled.checked);
+
+        // 代理输入 + 启用开关
         const proxyInput = popup.querySelector("#wa-proxy-input");
         proxyInput.value = getProxyStr();
         proxyInput.onchange = () => saveProxyStr(proxyInput.value);
+        const proxyEnabled = popup.querySelector("#wa-proxy-enabled");
+        proxyEnabled.checked = getProxyEnabled();
+        proxyEnabled.onchange = () => setProxyEnabled(proxyEnabled.checked);
 
         // 快速回复列表
         renderQuickList(popup.querySelector("#wa-quick-list"));
