@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      2.1
+// @version      2.2
 // @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    const VERSION = "2.1";
+    const VERSION = "2.2";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
@@ -388,13 +388,29 @@
     }
 
     function getComposeArea() {
-        return document.querySelector("footer, [data-testid='compose-box'], [data-testid='conversation-panel-footer']")
-            || (getInputBox() && getInputBox().parentElement);
+        const inp = getInputBox();
+        if (inp) {
+            const near = inp.closest("footer, [role='form'], [data-testid='compose-box'], [data-testid='conversation-panel-footer']");
+            if (near) return near;
+            return inp.parentElement;
+        }
+        return document.querySelector("footer, [data-testid='compose-box']");
+    }
+
+    function mountPreviewBar(bar) {
+        const area = getComposeArea();
+        if (area && area.parentNode) area.parentNode.insertBefore(bar, area);
+        else document.body.appendChild(bar);
     }
 
     function ensurePreviewBar() {
         let bar = document.getElementById("wa-preview-bar");
-        if (bar) return bar;
+        if (bar) {
+            // WA 重绘后挂载点可能错位，检查并重新贴到输入框上方
+            const area = getComposeArea();
+            if (area && bar.parentNode !== area.parentNode && bar.nextSibling !== area) mountPreviewBar(bar);
+            return bar;
+        }
         bar = document.createElement("div");
         bar.id = "wa-preview-bar";
         bar.style.cssText = "display:none;margin:0 12px 6px;padding:8px 12px;background:#f0f6ff;border:1px solid #cfe0ff;border-left:3px solid #1a73e8;border-radius:8px;font-size:13px;";
@@ -405,9 +421,7 @@
             '</div>' +
             '<div id="wa-preview-text" style="font-size:14px;color:#111;white-space:pre-wrap;word-break:break-word;"></div>' +
             '<div id="wa-preview-meta" style="color:#888;font-size:11px;margin-top:4px;"></div>';
-        const area = getComposeArea();
-        if (area && area.parentNode) area.parentNode.insertBefore(bar, area);
-        else document.body.appendChild(bar);
+        mountPreviewBar(bar);
         bar.querySelector("#wa-preview-cancel").onclick = cancelPreview;
         return bar;
     }
