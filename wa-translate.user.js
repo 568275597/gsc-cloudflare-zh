@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      2.5
+// @version      2.6
 // @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    const VERSION = "2.5";
+    const VERSION = "2.6";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
@@ -278,14 +278,13 @@
         inp.dispatchEvent(ev);
     }
 
-    // 先清空 DOM 子节点，再用成熟脚本同款 execCommand insertText 写入
+    // 聚焦后全选选区，insertText 直接替换选区（成熟脚本同款被 WA 认可的路径）
     function setInputText(text) {
         const inp = getInputBox();
         if (!inp) return false;
         inp.focus();
-        inp.innerHTML = "";
-        fireInput(inp);
         let ok = false;
+        try { document.execCommand("selectAll", false, null); } catch (e) { /* ignore */ }
         try { ok = document.execCommand("insertText", false, text); } catch (e) { ok = false; }
         if (!ok || normText(readInput(inp)) !== normText(text)) {
             inp.innerText = text;
@@ -392,11 +391,9 @@
     function getComposeArea() {
         const inp = getInputBox();
         if (inp) {
-            const near = inp.closest("footer, [role='form'], [data-testid='compose-box'], [data-testid='conversation-panel-footer']");
-            if (near) return near;
-            return inp.parentElement;
+            return inp.closest("footer") || inp.closest("[role='form']") || inp.parentElement;
         }
-        return document.querySelector("footer, [data-testid='compose-box']");
+        return document.querySelector("footer") || document.querySelector("[role='form']");
     }
 
     function mountPreviewBar(bar) {
@@ -415,7 +412,7 @@
         }
         bar = document.createElement("div");
         bar.id = "wa-preview-bar";
-        bar.style.cssText = "display:none;margin:0 12px 6px;padding:8px 12px;background:#f0f6ff;border:1px solid #cfe0ff;border-left:3px solid #1a73e8;border-radius:8px;font-size:13px;";
+        bar.style.cssText = "display:none;width:100%;box-sizing:border-box;margin:0 12px 6px;padding:8px 12px;background:#f0f6ff;border:1px solid #cfe0ff;border-left:3px solid #1a73e8;border-radius:8px;font-size:13px;";
         bar.innerHTML =
             '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">' +
               '<span style="color:#888;font-size:12px;">译文预览（回车发送 · Esc 取消）</span>' +
