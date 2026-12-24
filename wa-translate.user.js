@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      1.5
+// @version      1.6
 // @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    const VERSION = "1.5";
+    const VERSION = "1.6";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
@@ -358,13 +358,17 @@
             if (suppressEnter) { suppressEnter = false; return; } // 合成事件，直接放行给 WA
             const input = getInputBox();
             if (!input) { console.warn("[WA翻译] 未找到输入框，已放行本次回车。可编辑框：", debugEditable()); return; }
-            const originalText = input.innerText.trim();
-            if (!originalText) return;
+            const originalText = (input.innerText || input.textContent || "").trim();
+            if (!originalText) {
+                console.debug("[WA翻译] 回车但文本为空 innerText=", JSON.stringify(input.innerText), "textContent=", JSON.stringify(input.textContent));
+                return;
+            }
 
             const setting = getChatSetting(getCurrentChatId());
-            if (setting.sendTo === "off") return;
-            if (sending) return; // 上一条还在翻译，避免叠加
+            if (setting.sendTo === "off") { console.debug("[WA翻译] 本会话发送翻译=关闭(off)，放行原文"); return; }
+            if (sending) { console.debug("[WA翻译] 上一条翻译中，放行"); return; }
 
+            console.debug("[WA翻译] 拦截回车，原文=", JSON.stringify(originalText), "目标语言=", setting.sendTo);
             sending = true;
             ev.preventDefault();
             ev.stopPropagation();
@@ -389,6 +393,15 @@
                 // 失败时不拦截发送，保留原文在输入框，由用户重试；不再把未翻译内容发出去
             } finally {
                 sending = false;
+            }
+        }, true);
+
+        // 诊断：识别是否走了绿色发送按钮（脚本目前只拦回车）
+        document.addEventListener("click", (ev) => {
+            const t = ev.target;
+            if (t && t.closest && t.closest("[data-testid='send'], [aria-label*='Send'], [aria-label*='发送']")) {
+                const input = getInputBox();
+                console.debug("[WA翻译] 检测到发送按钮点击，当前文本=", JSON.stringify((input && (input.innerText || input.textContent) || "").trim()));
             }
         }, true);
     }
