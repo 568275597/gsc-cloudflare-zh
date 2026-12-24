@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      1.0
+// @version      1.1
 // @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    const VERSION = "1.0";
+    const VERSION = "1.1";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
@@ -181,6 +181,16 @@
         return e.message || (e.error && e.error.message) || JSON.stringify(e);
     }
 
+    function hasChinese(s) { return /[一-龥]/.test(s); }
+
+    function showToast(text, isError) {
+        let t = document.createElement('div');
+        t.textContent = text;
+        t.style.cssText = 'position:fixed;left:50%;bottom:40px;transform:translateX(-50%);z-index:999999;padding:8px 16px;border-radius:20px;font-size:13px;color:#fff;background:' + (isError ? '#d93025' : '#1a73e8') + ';box-shadow:0 2px 8px rgba(0,0,0,.3);';
+        document.body.appendChild(t);
+        setTimeout(() => t.remove(), 4000);
+    }
+
     // ---------- 本地翻译缓存（刷新不重复翻，省额度） ----------
     const CACHE_LIMIT = 800;
     function readCache() {
@@ -266,6 +276,7 @@
                 seenMsg.add(el);
                 const raw = el.innerText.trim();
                 if (!raw) continue;
+                if (hasChinese(raw)) continue; // 本身已是中文，不再翻译
                 try {
                     const r = await translateCached(raw, "zh");
                     appendTranslationEl(el, r.text, false, r.usage);
@@ -281,8 +292,12 @@
 
     // ---------- 拦截发送：回车发送，先翻译再发 ----------
     function hookSend() {
+        let suppressEnter = false; // 放行我们自己派发的合成 Enter
+        let sending = false;       // 翻译进行中重入锁
+
         document.addEventListener("keydown", async (ev) => {
             if (ev.key !== "Enter" || ev.shiftKey) return;
+            if (suppressEnter) { suppressEnter = false; return; } // 合成事件，直接放行给 WA
             const input = getInputBox();
             if (!input) return;
             const originalText = input.innerText.trim();
@@ -290,11 +305,14 @@
 
             const setting = getChatSetting(getCurrentChatId());
             if (setting.sendTo === "off") return;
+            if (sending) return; // 上一条还在翻译，避免叠加
 
+            sending = true;
             ev.preventDefault();
             ev.stopPropagation();
 
             const resendEnter = () => {
+                suppressEnter = true;
                 const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true });
                 input.dispatchEvent(enter);
             };
@@ -308,8 +326,10 @@
                 resendEnter();
             } catch (e) {
                 console.error("发送翻译失败", e);
-                alert("发送翻译失败：" + errMsg(e));
+                showToast("发送翻译失败：" + errMsg(e), true);
                 resendEnter();
+            } finally {
+                sending = false;
             }
         }, true);
     }
