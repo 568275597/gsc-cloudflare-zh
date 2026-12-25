@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      4.3.12
+// @version      4.4.0
 // @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    const VERSION = "4.3.12";
+    const VERSION = "4.4.0";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
@@ -31,13 +31,7 @@
     };
     const DEFAULT_SEND_TARGET = "en";
 
-    const DEFAULT_QUICK_REPLIES = [
-        "Hi, this is DAYU from China. We manufacture circular knitting machines. May I know your requirements?",
-        "What machine type and cylinder size are you looking for? I can send the matching catalog.",
-        "You can check our machines on our official website: https://fjdayumachine.xyz/",
-        "Hi, just following up on my last message. Any questions about the machines? I'm glad to help.",
-        "For the model you need, I'll quote the best factory price. Could you share your email for details?"
-    ];
+    const DEFAULT_QUICK_REPLIES = [];
 
     // ---------- 本地存储 ----------
     function getApiKey() { return GM_getValue("wa_trans_api_key", ""); }
@@ -74,6 +68,24 @@
         return Array.isArray(q) && q.length ? q.slice() : DEFAULT_QUICK_REPLIES.slice();
     }
     function saveQuickReplies(list) { GM_setValue("wa_quick_replies", list); }
+
+    // 锁定短语偏好：{ lang: { "中文": { text: 译文, note: 中文释义 } } }
+    function getLocked() { return GM_getValue("wa_locked_phrases", {}) || {}; }
+    function saveLocked(o) { GM_setValue("wa_locked_phrases", o); }
+    function getLockedPhrase(lang, zh) {
+        const o = getLocked();
+        return o[lang] && o[lang][zh] ? o[lang][zh] : null;
+    }
+    function setLockedPhrase(lang, zh, text, note) {
+        const o = getLocked();
+        if (!o[lang]) o[lang] = {};
+        o[lang][zh] = { text: text, note: note || "" };
+        saveLocked(o);
+    }
+    function removeLockedPhrase(lang, zh) {
+        const o = getLocked();
+        if (o[lang]) { delete o[lang][zh]; saveLocked(o); }
+    }
 
     function promptKey() {
         const oldKey = getApiKey();
@@ -141,8 +153,8 @@
         return base;
     }
 
-    // 返回 { text, usage:{ total_tokens } }
-    function translateText(text, targetLang) {
+    // 通用对话补全，返回 { text, usage }
+    function chatComplete(messages, temperature) {
         return new Promise((resolve, reject) => {
             const apiKey = getApiKey();
             if (!apiKey) { reject(new Error("未配置 API Key")); return; }
@@ -156,11 +168,8 @@
                 data: JSON.stringify({
                     model: MODEL_ID,
                     thinking: { type: "disabled" },
-                    messages: [
-                        { role: "system", content: sysPromptFor(targetLang) },
-                        { role: "user", content: `这是发给海外客户的 WhatsApp 聊天消息，把下面内容翻译成${LANG_LABEL[targetLang] || targetLang}，只输出译文：\n` + text }
-                    ],
-                    temperature: 0.3
+                    messages: messages,
+                    temperature: temperature == null ? 0.3 : temperature
                 }),
                 timeout: 12000,
                 onload(res) {
@@ -183,6 +192,14 @@
             if (px) opts.proxy = px; // 仅 Firefox 生效；Chrome/Edge 需在浏览器/油猴全局代理中配置
             GM_xmlhttpRequest(opts);
         });
+    }
+
+    // 返回 { text, usage:{ total_tokens } }
+    function translateText(text, targetLang) {
+        return chatComplete([
+            { role: "system", content: sysPromptFor(targetLang) },
+            { role: "user", content: `这是发给海外客户的 WhatsApp 聊天消息，把下面内容翻译成${LANG_LABEL[targetLang] || targetLang}，只输出译文：\n` + text }
+        ], 0.3);
     }
 
     function errMsg(e) {
@@ -246,13 +263,38 @@
         writeCache(c);
     }
 
-    // 带缓存的翻译：命中本地缓存则不请求接口
+    // 带缓存的翻译：命中锁定偏好或本地缓存则不请求接口
     async function translateCached(text, targetLang) {
+        const zh = (text || "").trim();
+        const lock = getLockedPhrase(targetLang, zh);
+        if (lock && lock.text) return { text: lock.text, usage: null, cached: true, locked: true };
         const cached = getCached(targetLang, text);
         if (cached) return { text: cached, usage: null, cached: true };
         const r = await translateText(text, targetLang);
         setCached(targetLang, text, r.text);
         return { text: r.text, usage: r.usage, cached: false };
+    }
+
+    // 生成同一句中文在目标语言下的几个候选说法（带中文释义）
+    async function fetchVariants(zh, lang) {
+        const label = LANG_LABEL[lang] || lang;
+        const sys = `你是外贸 WhatsApp 口语助手。把用户给的中文短句译成${label}，给出 3 个自然、简短、地道的不同说法；若这句中文有多种含义或语气，按不同含义各给一条。严格只输出 JSON 数组，每条 {"text":"译文","note":"简短中文含义或语气"}，不要输出 JSON 以外的任何文字。`;
+        const r = await chatComplete([
+            { role: "system", content: sys },
+            { role: "user", content: `中文句子：${zh}\n目标语言：${label}` }
+        ], 0.5);
+        let variants = [];
+        try {
+            const s = r.text;
+            const i = s.indexOf("["), j = s.lastIndexOf("]");
+            if (i >= 0 && j > i) variants = JSON.parse(s.slice(i, j + 1));
+        } catch (e) { variants = []; }
+        if (!Array.isArray(variants) || !variants.length) {
+            variants = [{ text: r.text.split("\n")[0].trim(), note: "" }];
+        }
+        return variants.slice(0, 4)
+            .map(v => ({ text: String(v.text || "").trim(), note: String(v.note || "").trim() }))
+            .filter(v => v.text);
     }
 
     // ---------- 会话标识 ----------
@@ -694,8 +736,13 @@
             </div>
 
             <div style="padding:8px 12px 12px;border-top:1px solid #f0f0f0;">
-                <div style="color:#888;font-size:12px;margin-bottom:6px;">快速回复（点击填入，铅笔可改）</div>
-                <div id="wa-quick-list"></div>
+                <div style="color:#888;font-size:12px;margin-bottom:6px;">口语选译：输入中文短句，挑一个你要的说法，自动记住</div>
+                <div style="display:flex;gap:6px;">
+                    <input id="wa-pick-input" type="text" placeholder="如：好了吗 / 在吗" style="flex:1;padding:5px;box-sizing:border-box;" />
+                    <button id="wa-pick-btn" style="flex:none;padding:5px 10px;">给说法</button>
+                </div>
+                <div id="wa-pick-options" style="margin-top:8px;display:flex;flex-direction:column;gap:6px;"></div>
+                <div id="wa-locked-list" style="margin-top:8px;display:flex;flex-direction:column;gap:6px;"></div>
             </div>
         `;
 
@@ -731,7 +778,7 @@
             sel.appendChild(opt);
         });
         function refreshSel() { sel.value = getChatSetting(getCurrentChatId()).sendTo; }
-        sel.onchange = () => setChatSetting(getCurrentChatId(), sel.value);
+        sel.onchange = () => { setChatSetting(getCurrentChatId(), sel.value); renderPickPanel(popup); };
         document.getElementById("wa-ver-remote").onclick = checkVersion;
         popup.querySelector("#wa-set-key-btn").onclick = () => promptKey();
 
@@ -748,8 +795,8 @@
         proxyEnabled.checked = getProxyEnabled();
         proxyEnabled.onchange = () => setProxyEnabled(proxyEnabled.checked);
 
-        // 快速回复列表
-        renderQuickList(popup.querySelector("#wa-quick-list"));
+        // 口语选译面板
+        renderPickPanel(popup);
 
         // 切换聊天时刷新语言下拉
         const headerObs = new MutationObserver(() => refreshSel());
@@ -757,52 +804,77 @@
         refreshSel();
     }
 
-    function renderQuickList(container) {
-        container.innerHTML = "";
-        container.style.display = "flex";
-        container.style.flexDirection = "column";
-        container.style.gap = "8px";
-        const list = getQuickReplies();
-        list.forEach((text, idx) => {
-            const row = document.createElement("div");
-            row.style.cssText = 'display:flex;gap:6px;align-items:flex-start;margin-bottom:6px;';
+    function renderPickPanel(popup) {
+        const input = popup.querySelector("#wa-pick-input");
+        const btn = popup.querySelector("#wa-pick-btn");
+        const optBox = popup.querySelector("#wa-pick-options");
+        const lockBox = popup.querySelector("#wa-locked-list");
+        const currentLang = () => getChatSetting(getCurrentChatId()).sendTo;
 
-            const btn = document.createElement("button");
-            btn.textContent = text.length > 42 ? text.slice(0, 42) + "…" : text;
-            btn.title = text;
-            btn.style.cssText = 'flex:1;text-align:left;padding:6px 8px;border:1px solid #ddd;border-radius:6px;background:#f7f7f7;cursor:pointer;line-height:1.3;';
-            btn.onclick = () => fillInput(text);
+        function refreshLocked() {
+            lockBox.innerHTML = "";
+            const lang = currentLang();
+            const o = getLocked();
+            const entries = o[lang] ? Object.entries(o[lang]) : [];
+            if (!entries.length) {
+                const empty = document.createElement("div");
+                empty.style.cssText = "color:#aaa;font-size:12px;";
+                empty.textContent = "还没有记住的说法";
+                lockBox.appendChild(empty);
+                return;
+            }
+            entries.forEach(([zh, v]) => {
+                const row = document.createElement("div");
+                row.style.cssText = "display:flex;gap:6px;align-items:flex-start;";
+                const lab = document.createElement("button");
+                lab.style.cssText = "flex:1;text-align:left;padding:6px 8px;border:1px solid #ddd;border-radius:6px;background:#f7f7f7;cursor:default;line-height:1.3;";
+                lab.innerHTML = escapeHtml(zh) + ' <span style="color:#888;font-size:12px;">→ ' + escapeHtml(v.text) + (v.note ? "（" + escapeHtml(v.note) + "）" : "") + "</span>";
+                const del = document.createElement("button");
+                del.textContent = "✕";
+                del.title = "删除这条记忆";
+                del.style.cssText = "flex:none;padding:6px 8px;border:1px solid #ddd;border-radius:6px;background:#fff;cursor:pointer;";
+                del.onclick = () => { removeLockedPhrase(lang, zh); refreshLocked(); };
+                row.appendChild(lab);
+                row.appendChild(del);
+                lockBox.appendChild(row);
+            });
+        }
 
-            const edit = document.createElement("button");
-            edit.textContent = "✎";
-            edit.title = "编辑这条话术";
-            edit.style.cssText = 'flex:none;padding:6px 8px;border:1px solid #ddd;border-radius:6px;background:#fff;cursor:pointer;';
-            edit.onclick = () => {
-                const next = prompt("编辑快速回复话术：", text);
-                if (next === null) return;
-                const arr = getQuickReplies();
-                arr[idx] = next.trim();
-                saveQuickReplies(arr);
-                renderQuickList(container);
-            };
-
-            row.appendChild(btn);
-            row.appendChild(edit);
-            container.appendChild(row);
-        });
-
-        const addBtn = document.createElement("button");
-        addBtn.textContent = "+ 新增话术";
-        addBtn.style.cssText = 'width:100%;padding:5px;margin-top:2px;border:1px dashed #ccc;border-radius:6px;background:#fff;cursor:pointer;';
-        addBtn.onclick = () => {
-            const next = prompt("输入新话术：", "");
-            if (next === null || !next.trim()) return;
-            const arr = getQuickReplies();
-            arr.push(next.trim());
-            saveQuickReplies(arr);
-            renderQuickList(container);
+        btn.onclick = async () => {
+            const zh = input.value.trim();
+            if (!zh) return;
+            const lang = currentLang();
+            if (lang === "off") { showToast("请先在上方选择发送语言", true); return; }
+            optBox.innerHTML = "";
+            const loading = document.createElement("div");
+            loading.style.cssText = "color:#888;font-size:12px;";
+            loading.textContent = "生成中…";
+            optBox.appendChild(loading);
+            try {
+                const variants = await fetchVariants(zh, lang);
+                optBox.innerHTML = "";
+                if (!variants.length) { showToast("没生成候选，请重试", true); return; }
+                variants.forEach(v => {
+                    const b = document.createElement("button");
+                    b.style.cssText = "text-align:left;padding:6px 8px;border:1px solid #ddd;border-radius:6px;background:#f7f7f7;cursor:pointer;line-height:1.3;";
+                    b.innerHTML = escapeHtml(v.text) + (v.note ? '<div style="color:#888;font-size:12px;">' + escapeHtml(v.note) + "</div>" : "");
+                    b.onclick = () => {
+                        setLockedPhrase(lang, zh, v.text, v.note);
+                        showToast("已记住：" + v.text);
+                        optBox.innerHTML = "";
+                        input.value = "";
+                        refreshLocked();
+                    };
+                    optBox.appendChild(b);
+                });
+            } catch (e) {
+                optBox.innerHTML = "";
+                showToast("生成失败：" + errMsg(e), true);
+            }
         };
-        container.appendChild(addBtn);
+        input.onkeydown = (ev) => { if (ev.key === "Enter") { ev.preventDefault(); btn.click(); } };
+
+        refreshLocked();
     }
 
     // ---------- 启动 ----------
