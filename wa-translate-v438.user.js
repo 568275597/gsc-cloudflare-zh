@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      4.3.7
+// @version      4.3.8
 // @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    const VERSION = "4.3.7";
+    const VERSION = "4.3.8";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
@@ -513,6 +513,7 @@
     function ensurePreviewBar() {
         let bar = document.getElementById("wa-preview-bar");
         if (bar) {
+            if (!pendingPreview) bar.style.display = "none";
             // WA 重绘后检查是否仍在输入区 footer 内，否则重新贴到输入框上方
             const inp = getInputBox();
             const area = inp ? (inp.closest("footer") || inp.parentElement) : document.querySelector("footer");
@@ -552,7 +553,13 @@
     function cancelPreview() {
         pendingPreview = null;
         const bar = document.getElementById("wa-preview-bar");
-        if (bar) bar.style.display = "none";
+        if (bar) {
+            bar.style.display = "none";
+            const t = bar.querySelector("#wa-preview-text");
+            const m = bar.querySelector("#wa-preview-meta");
+            if (t) t.textContent = "";
+            if (m) m.textContent = "";
+        }
     }
 
     function doSend(input) {
@@ -577,6 +584,8 @@
         pendingSent.push({ zh: p.zh, target: finalText });
         if (pendingSent.length > 10) pendingSent.shift();
         setTimeout(() => submitMessage(input), 300);
+        // 消息发出、WA 清空输入框后，再强制清一次预览条，防重绘残留
+        setTimeout(() => cancelPreview(), 700);
     }
 
     function triggerSendFlow(ev) {
