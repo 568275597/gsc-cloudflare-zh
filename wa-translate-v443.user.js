@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      4.4.2
+// @version      4.4.3
 // @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    const VERSION = "4.4.2";
+    const VERSION = "4.4.3";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
@@ -249,9 +249,9 @@
     function cacheKey(targetLang, text) { return "v3::" + targetLang + "::" + normText(text); }
     function getCached(targetLang, text) {
         const hit = readCache()[cacheKey(targetLang, text)];
-        return hit && hit.t ? hit.t : null;
+        return hit && hit.t ? { text: hit.t, literal: hit.l || "" } : null;
     }
-    function setCached(targetLang, text, translated) {
+    function setCached(targetLang, text, translated, literal) {
         const c = readCache();
         const keys = Object.keys(c);
         if (keys.length >= CACHE_LIMIT) {
@@ -259,7 +259,7 @@
             keys.sort((a, b) => (c[a].at || 0) - (c[b].at || 0));
             for (let i = 0; i < CACHE_LIMIT / 2; i++) delete c[keys[i]];
         }
-        c[cacheKey(targetLang, text)] = { t: translated, at: Date.now() };
+        c[cacheKey(targetLang, text)] = { t: translated, l: literal || "", at: Date.now() };
         writeCache(c);
     }
 
@@ -269,7 +269,7 @@
         const lock = getLockedPhrase(targetLang, zh);
         if (lock && lock.text) return { text: lock.text, usage: null, cached: true, locked: true };
         const cached = getCached(targetLang, text);
-        if (cached) return { text: cached, usage: null, cached: true };
+        if (cached) return { text: cached.text, usage: null, cached: true };
         const r = await translateText(text, targetLang);
         setCached(targetLang, text, r.text);
         return { text: r.text, usage: r.usage, cached: false };
@@ -302,12 +302,12 @@
     async function translateWithVariants(zh, lang) {
         const lock = getLockedPhrase(lang, zh);
         if (lock && lock.text) {
-            return { options: [{ text: lock.text, note: "已记住的说法" }], usage: null, cached: true, locked: true };
+            return { options: [{ text: lock.text, note: lock.note || "" }], usage: null, cached: true, locked: true };
         }
         const cached = getCached(lang, zh);
-        if (cached) return { options: [{ text: cached, note: "" }], usage: null, cached: true };
+        if (cached) return { options: [{ text: cached.text, note: cached.literal }], usage: null, cached: true };
         const { variants, usage } = await fetchVariants(zh, lang);
-        if (variants.length) setCached(lang, zh, variants[0].text);
+        if (variants.length) setCached(lang, zh, variants[0].text, variants[0].note);
         return { options: variants.length ? variants : [{ text: zh, note: "" }], usage, cached: false };
     }
 
