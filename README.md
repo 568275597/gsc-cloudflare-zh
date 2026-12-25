@@ -19,7 +19,7 @@ https://htmlpreview.github.io/?https://raw.githubusercontent.com/568275597/gsc-c
 | `wa-translate.user.js` | web.whatsapp.com | WA 双向翻译：收消息译中文，发送前译外文；面板配语言/代理/锁定说法；Key 本地保存 |
 | `dayu-gsc-cf-translate.user.js` | search.google.com / *.dash.cloudflare.com | GSC + Cloudflare 后台菜单中文化；默认关闭；本地 + 远程词表 |
 | `github-chinese.user.js` | github.com / gist / status / skills | 第三方开源（GPL-3.0，原作者 沙漠之子 maboloshi）；词库与更新走 greasyfork 源，本仓库仅备份 |
-| `gemini-translate.user.js` | gemini.google.com | Gemini 界面菜单/按钮/提示中文化；远程 `gemini-dict.json` 词表；默认关闭，按钮切换 |
+| `gemini-translate.user.js` | gemini.google.com | AI中文化插件，Gemini：菜单/按钮/提示中文化；远程 `gemini-dict.json` 词表；默认关闭，按钮切换 |
 | `dict.json` | — | GSC/CF 后台中文化远程词表 |
 | `gemini-dict.json` | — | Gemini 中文化远程词表 |
 

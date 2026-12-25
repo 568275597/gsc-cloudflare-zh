@@ -1,7 +1,7 @@
 // ==UserScript==
-// @name         Gemini 界面中文化
+// @name         AI中文化插件，Gemini
 // @namespace    https://github.com/568275597/gsc-cloudflare-zh
-// @version      1.0.0
+// @version      1.1.0
 // @description  Gemini 网页界面菜单、按钮、提示中文化；远程词表自动拉取；默认关闭，右下角按钮切换，可拖动
 // @author       568275597
 // @match        *://gemini.google.com/*
@@ -30,7 +30,7 @@
     "Auto": "自动",
     "Upgrade": "升级",
     "Get app": "获取应用",
-    "Celebrate with images": "用图片庆祝",
+    "Celebrate with images": "图生图",
     "You're in control of your settings": "你可以管理你的设置",
     "Dismiss": "忽略",
     "Manage Activity": "管理活动记录",
@@ -51,7 +51,12 @@
     "Translate": "翻译",
     "Summarize": "总结",
     "Improve response": "优化回答",
-    "From your IP address": "来自你的 IP 地址"
+    "From your IP address": "来自你的 IP 地址",
+    "Not now": "暂不",
+    "Close": "关闭",
+    "Next": "下一步",
+    "On": "开启",
+    "Off": "关闭"
   };
 
   let DICT = Object.assign({}, FALLBACK_DICT);
@@ -82,7 +87,7 @@
     });
   }
 
-  const SCRIPT_VERSION = '1.0.0';
+  const SCRIPT_VERSION = '1.1.0';
   const DOWNLOAD_URL = 'https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/gemini-translate.user.js';
   let updateTip = null;
 
@@ -122,7 +127,7 @@
   }
 
   const ATTRS = ['aria-label', 'title', 'placeholder'];
-  const SKIP_TAGS = ['SCRIPT', 'STYLE', 'TEXTAREA', 'INPUT', 'CODE', 'PRE', 'SVG', 'BUTTON'];
+  const SKIP_TAGS = ['SCRIPT', 'STYLE', 'TEXTAREA', 'INPUT', 'CODE', 'PRE', 'SVG'];
   let enabled = false;
   let scanning = false;
   let timer = null;
