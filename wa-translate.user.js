@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      4.3
+// @version      4.0
 // @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    const VERSION = "4.3";
+    const VERSION = "4.0";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
@@ -766,58 +766,42 @@
         const st = document.createElement("style");
         st.id = "wa-layout-css";
         st.textContent = `
-            :root { --wa-panel-w: 252px; }
+            :root { --wa-panel-w: 252px; --wa-pane-w: 300px; }
             #main { margin-right: var(--wa-panel-w) !important; }
+            #pane-side { width: var(--wa-pane-w) !important; min-width: 220px !important; max-width: 420px !important; position: relative !important; }
             #wa-panel-popup { right: 0 !important; left: auto !important; }
             #wa-panel-grip { position: absolute; left: -3px; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 10; }
             #wa-panel-grip:hover, #wa-panel-grip:active { background: #1a73e8; }
-            #wa-pane-grip { position: fixed; top: 0; bottom: 0; width: 8px; cursor: col-resize; z-index: 999997; }
-            #wa-pane-grip::after { content: ""; position: absolute; left: 3px; top: 0; bottom: 0; width: 2px; background: transparent; }
-            #wa-pane-grip:hover::after, #wa-pane-grip:active::after { background: #1a73e8; }
+            #wa-pane-grip { position: absolute; right: -3px; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 10; }
+            #wa-pane-grip:hover, #wa-pane-grip:active { background: #1a73e8; }
         `;
         document.documentElement.appendChild(st);
     }
 
-    // 左侧整列（标题 + 搜索 + 会话列表 + 底部按钮）右缘拖拽调宽
-    function getSideRoot() {
-        const side = document.querySelector("#side");
-        if (side && side.parentElement) return side.parentElement;
-        const h = document.querySelector('header[data-testid="chatlist-header"]');
-        return h ? h.parentElement : null;
-    }
-
+    // 左侧好友栏右缘拖拽调宽
     function buildPaneGrip() {
-        const root = getSideRoot();
-        if (!root || document.getElementById("wa-pane-grip")) return;
-
-        const saved = GM_getValue("wa_sideroot_width", "");
-        let rootW = saved ? parseInt(saved, 10) : Math.round(root.getBoundingClientRect().width);
-        rootW = Math.min(460, Math.max(220, rootW));
-        const applyW = (w) => { root.style.width = w + "px"; root.style.flexBasis = w + "px"; };
-        if (saved) applyW(rootW); // 无存档时保留 WA 原始宽度
+        const pane = document.querySelector("#pane-side");
+        if (!pane || document.getElementById("wa-pane-grip")) return;
+        let paneW = parseInt(GM_getValue("wa_pane_width", "300"), 10) || 300;
+        paneW = Math.min(420, Math.max(220, paneW));
+        document.documentElement.style.setProperty("--wa-pane-w", paneW + "px");
 
         const grip = document.createElement("div");
         grip.id = "wa-pane-grip";
-        document.body.appendChild(grip);
-        const place = () => { const r = root.getBoundingClientRect(); grip.style.left = (r.right - 4) + "px"; };
-        place();
-        window.addEventListener("resize", place);
-
+        pane.appendChild(grip);
         grip.addEventListener("mousedown", (e) => {
             e.preventDefault();
-            e.stopPropagation();
-            const startX = e.clientX, startW = rootW;
+            const startX = e.clientX, startW = paneW;
             const onMove = (ev) => {
                 let w = startW + (ev.clientX - startX);
-                w = Math.min(460, Math.max(220, w));
-                rootW = w;
-                applyW(w);
-                place();
+                w = Math.min(420, Math.max(220, w));
+                paneW = w;
+                document.documentElement.style.setProperty("--wa-pane-w", w + "px");
             };
             const onUp = () => {
                 document.removeEventListener("mousemove", onMove);
                 document.removeEventListener("mouseup", onUp);
-                GM_setValue("wa_sideroot_width", rootW);
+                GM_setValue("wa_pane_width", paneW);
             };
             document.addEventListener("mousemove", onMove);
             document.addEventListener("mouseup", onUp);
