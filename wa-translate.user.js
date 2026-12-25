@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      4.4.0
+// @version      4.4.1
 // @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    const VERSION = "4.4.0";
+    const VERSION = "4.4.1";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
@@ -246,7 +246,7 @@
         catch (e) { return {}; }
     }
     function writeCache(c) { GM_setValue("wa_trans_cache", c); }
-    function cacheKey(targetLang, text) { return "v3::" + targetLang + "::" + text; }
+    function cacheKey(targetLang, text) { return "v3::" + targetLang + "::" + normText(text); }
     function getCached(targetLang, text) {
         const hit = readCache()[cacheKey(targetLang, text)];
         return hit && hit.t ? hit.t : null;
@@ -292,9 +292,23 @@
         if (!Array.isArray(variants) || !variants.length) {
             variants = [{ text: r.text.split("\n")[0].trim(), note: "" }];
         }
-        return variants.slice(0, 4)
+        variants = variants.slice(0, 4)
             .map(v => ({ text: String(v.text || "").trim(), note: String(v.note || "").trim() }))
             .filter(v => v.text);
+        return { variants, usage: r.usage || {} };
+    }
+
+    // 发送前取候选：优先锁定偏好 → 本地缓存 → AI 生成候选；命中本地缓存不耗额度
+    async function translateWithVariants(zh, lang) {
+        const lock = getLockedPhrase(lang, zh);
+        if (lock && lock.text) {
+            return { options: [{ text: lock.text, note: "已记住的说法" }], usage: null, cached: true, locked: true };
+        }
+        const cached = getCached(lang, zh);
+        if (cached) return { options: [{ text: cached, note: "" }], usage: null, cached: true };
+        const { variants, usage } = await fetchVariants(zh, lang);
+        if (variants.length) setCached(lang, zh, variants[0].text);
+        return { options: variants.length ? variants : [{ text: zh, note: "" }], usage, cached: false };
     }
 
     // ---------- 会话标识 ----------
@@ -558,11 +572,13 @@
     function ensurePreviewBar() {
         let bar = document.getElementById("wa-preview-bar");
         if (bar) {
-            if (!pendingPreview) bar.style.display = "none";
+            if (!pendingPreview) { bar.style.display = "none"; return bar; }
             // WA 重绘后检查是否仍在输入区 footer 内，否则重新贴到输入框上方
             const inp = getInputBox();
             const area = inp ? (inp.closest("footer") || inp.parentElement) : document.querySelector("footer");
             if (area && bar.parentNode !== area) mountPreviewBar(bar);
+            renderPreviewOptions();
+            bar.style.display = "block";
             return bar;
         }
         bar = document.createElement("div");
@@ -570,29 +586,54 @@
         bar.style.cssText = "display:none;width:100%;flex-basis:100%;box-sizing:border-box;margin:0 12px 6px;padding:8px 12px;background:#f0f6ff;border:1px solid #cfe0ff;border-left:3px solid #1a73e8;border-radius:8px;font-size:13px;";
         bar.innerHTML =
             '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">' +
-              '<span style="color:#888;font-size:12px;">译文预览（回车发送 · Esc 取消）</span>' +
-              '<span style="display:flex;gap:8px;align-items:center;">' +
-                '<button id="wa-preview-copy" title="复制译文" style="border:1px solid #cfe0ff;background:#fff;color:#1a73e8;border-radius:6px;padding:2px 8px;cursor:pointer;font-size:12px;">📋 复制译文</button>' +
+              '<span style="color:#888;font-size:12px;">译文预览（点选说法 · 回车发送 · Esc 取消）</span>' +
+              '<span style="display:flex;gap:6px;align-items:center;">' +
+                '<button id="wa-preview-copy" title="复制译文" style="border:1px solid #cfe0ff;background:#fff;color:#1a73e8;border-radius:6px;padding:2px 8px;cursor:pointer;font-size:12px;">📋 复制</button>' +
+                '<button id="wa-preview-send" title="发送" style="border:1px solid #1a73e8;background:#1a73e8;color:#fff;border-radius:6px;padding:2px 8px;cursor:pointer;font-size:12px;">✈ 发送</button>' +
                 '<button id="wa-preview-cancel" title="取消" style="border:none;background:none;color:#888;cursor:pointer;font-size:13px;">✕</button>' +
               '</span>' +
             '</div>' +
-            '<div id="wa-preview-text" style="font-size:14px;color:#111;white-space:pre-wrap;word-break:break-word;"></div>' +
+            '<div id="wa-preview-options" style="display:flex;flex-direction:column;gap:6px;"></div>' +
             '<div id="wa-preview-meta" style="color:#888;font-size:11px;margin-top:4px;"></div>';
         mountPreviewBar(bar);
         bar.querySelector("#wa-preview-cancel").onclick = cancelPreview;
         bar.querySelector("#wa-preview-copy").onclick = () => {
             if (pendingPreview) copyText(pendingPreview.target);
         };
+        bar.querySelector("#wa-preview-send").onclick = () => doSend(getInputBox());
         return bar;
     }
 
-    function showPreview(zh, target, lang, usage) {
+    function renderPreviewOptions() {
+        const bar = document.getElementById("wa-preview-bar");
+        const box = bar && bar.querySelector("#wa-preview-options");
+        if (!box || !pendingPreview) return;
+        box.innerHTML = "";
+        pendingPreview.options.forEach((opt, idx) => {
+            const b = document.createElement("button");
+            const active = idx === pendingPreview.selected;
+            b.style.cssText = "text-align:left;padding:6px 8px;border-radius:6px;line-height:1.3;cursor:pointer;font-size:13px;" +
+                (active
+                    ? "border:1px solid #1a73e8;background:#e8f1ff;color:#111;"
+                    : "border:1px solid #cfe0ff;background:#fff;color:#111;");
+            b.innerHTML = escapeHtml(opt.text) + (opt.note ? '<div style="color:#888;font-size:12px;">' + escapeHtml(opt.note) + "</div>" : "");
+            b.onclick = () => {
+                pendingPreview.selected = idx;
+                pendingPreview.target = opt.text;
+                renderPreviewOptions();
+            };
+            box.appendChild(b);
+        });
+    }
+
+    function showPreview(zh, options, lang, usage) {
         const bar = ensurePreviewBar();
-        bar.querySelector("#wa-preview-text").textContent = target;
+        const opts = (options && options.length) ? options : [{ text: "", note: "" }];
+        pendingPreview = { zh, lang, options: opts, selected: 0, target: opts[0].text };
         const meta = (usage && usage.total_tokens ? "🔋" + usage.total_tokens + " tokens · " : "") + (LANG_MAP[lang] || lang);
         bar.querySelector("#wa-preview-meta").textContent = meta;
+        renderPreviewOptions();
         bar.style.display = "block";
-        pendingPreview = { zh, target, lang };
     }
 
     function cancelPreview() {
@@ -600,9 +641,9 @@
         const bar = document.getElementById("wa-preview-bar");
         if (bar) {
             bar.style.display = "none";
-            const t = bar.querySelector("#wa-preview-text");
+            const o = bar.querySelector("#wa-preview-options");
             const m = bar.querySelector("#wa-preview-meta");
-            if (t) t.textContent = "";
+            if (o) o.innerHTML = "";
             if (m) m.textContent = "";
         }
     }
@@ -657,8 +698,8 @@
         sending = true;
         (async () => {
             try {
-                const r = await translateCached(originalText, setting.sendTo);
-                showPreview(originalText, r.text, setting.sendTo, r.usage);
+                const r = await translateWithVariants(originalText, setting.sendTo);
+                showPreview(originalText, r.options, setting.sendTo, r.usage);
             } catch (e) {
                 console.error("发送翻译失败", e);
                 showToast("翻译失败：" + errMsg(e), true);
@@ -851,7 +892,7 @@
             loading.textContent = "生成中…";
             optBox.appendChild(loading);
             try {
-                const variants = await fetchVariants(zh, lang);
+                const { variants } = await fetchVariants(zh, lang);
                 optBox.innerHTML = "";
                 if (!variants.length) { showToast("没生成候选，请重试", true); return; }
                 variants.forEach(v => {
