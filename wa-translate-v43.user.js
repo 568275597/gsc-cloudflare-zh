@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      4.3
+// @version      4.3.1
 // @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    const VERSION = "4.3";
+    const VERSION = "4.3.1";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
@@ -771,9 +771,9 @@
             #wa-panel-popup { right: 0 !important; left: auto !important; }
             #wa-panel-grip { position: absolute; left: -3px; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 10; }
             #wa-panel-grip:hover, #wa-panel-grip:active { background: #1a73e8; }
-            #wa-pane-grip { position: fixed; top: 0; bottom: 0; width: 8px; cursor: col-resize; z-index: 999997; }
-            #wa-pane-grip::after { content: ""; position: absolute; left: 3px; top: 0; bottom: 0; width: 2px; background: transparent; }
-            #wa-pane-grip:hover::after, #wa-pane-grip:active::after { background: #1a73e8; }
+            #wa-pane-grip { position: fixed; top: 0; bottom: 0; width: 6px; z-index: 999997; }
+            #wa-pane-grip-handle { position: absolute; left: 1px; top: 50%; transform: translateY(-50%); width: 4px; height: 52px; border-radius: 3px; background: #c7c7c7; cursor: col-resize; }
+            #wa-pane-grip-handle:hover, #wa-pane-grip-handle:active { background: #1a73e8; }
         `;
         document.documentElement.appendChild(st);
     }
@@ -793,17 +793,26 @@
         const saved = GM_getValue("wa_sideroot_width", "");
         let rootW = saved ? parseInt(saved, 10) : Math.round(root.getBoundingClientRect().width);
         rootW = Math.min(460, Math.max(220, rootW));
-        const applyW = (w) => { root.style.width = w + "px"; root.style.flexBasis = w + "px"; };
+        // 只调宽度，不碰高度 / flexBasis，避免底部按钮行被压缩
+        const applyW = (w) => {
+            root.style.flexGrow = "0";
+            root.style.flexShrink = "0";
+            root.style.flexBasis = "auto";
+            root.style.width = w + "px";
+        };
         if (saved) applyW(rootW); // 无存档时保留 WA 原始宽度
 
         const grip = document.createElement("div");
         grip.id = "wa-pane-grip";
+        const handle = document.createElement("div");
+        handle.id = "wa-pane-grip-handle";
+        grip.appendChild(handle);
         document.body.appendChild(grip);
-        const place = () => { const r = root.getBoundingClientRect(); grip.style.left = (r.right - 4) + "px"; };
+        const place = () => { const r = root.getBoundingClientRect(); grip.style.left = (r.right - 3) + "px"; };
         place();
         window.addEventListener("resize", place);
 
-        grip.addEventListener("mousedown", (e) => {
+        handle.addEventListener("mousedown", (e) => {
             e.preventDefault();
             e.stopPropagation();
             const startX = e.clientX, startW = rootW;
