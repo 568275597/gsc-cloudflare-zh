@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      4.3.5
+// @version      4.3.6
 // @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    const VERSION = "4.3.5";
+    const VERSION = "4.3.6";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
@@ -330,7 +330,20 @@
         return null;
     }
 
-    // 回填：隔离世界直接找 Lexical 实例清空，再 insertText 写入（主世界 inline script 被 WA CSP 拦截，不可用）
+    // 构造 Lexical 序列化 EditorState（带译文，单段/按换行多段）
+    function buildSerializedState(text) {
+      const lines = String(text || "").split(/\r?\n/);
+      const paras = lines.map((line) => {
+        const children = line ? [{
+          detail: 0, format: 0, mode: "normal", style: "",
+          text: line, type: "text", version: 1
+        }] : [];
+        return { children, direction: null, format: "", indent: 0, type: "paragraph", version: 1 };
+      });
+      return { root: { children: paras, direction: null, format: "", indent: 0, type: "root", version: 1 } };
+    }
+
+    // 回填：优先用 parseEditorState + setEditorState 直接写入带译文状态
     function setInputText(text) {
         const inp = getInputBox();
         if (!inp) return false;
@@ -339,15 +352,18 @@
         let edt = null;
         try { edt = findLexicalEditor(inp); } catch (e) { console.warn("[WA翻译] 找实例异常", e); }
 
-        const empty = {"root":{"children":[{"children":[],"direction":null,"format":"","indent":0,"type":"paragraph","version":1}],"direction":null,"format":"","indent":0,"type":"root","version":1}};
-        let cleared = false;
+        let stateOk = false, wrote = false;
         if (edt && edt.setEditorState && edt.parseEditorState) {
-            try { edt.setEditorState(edt.parseEditorState(empty)); cleared = true; } catch (e) { console.warn("[WA翻译] Lexical 清空失败", e); }
+            try {
+                const state = edt.parseEditorState(buildSerializedState(text));
+                edt.setEditorState(state);
+                stateOk = true;
+                wrote = normText(readInput(inp)) === normText(text);
+            } catch (e) { console.warn("[WA翻译] setEditorState 写文本失败", e); }
         }
 
-        let wrote = false;
-        // 优先走 Lexical 编辑器实例公开方法插入
-        if (edt && typeof edt.insertText === "function") {
+        // 兜底：实例 insertText
+        if (!wrote && edt && typeof edt.insertText === "function") {
             try { edt.insertText(text); wrote = normText(readInput(inp)) === normText(text); }
             catch (e) { console.warn("[WA翻译] 实例 insertText 失败", e); }
         }
@@ -363,7 +379,7 @@
             ? Object.getOwnPropertyNames(Object.getPrototypeOf(edt) || {}).filter(x => !x.startsWith("__")).join(",")
             : "无";
         console.warn("[WA翻译] 填值读回:", JSON.stringify(readInput(inp)), "目标:", JSON.stringify(text),
-            "matched:", matched(), "editor:", !!edt, "cleared:", cleared, "wrote:", wrote,
+            "matched:", matched(), "editor:", !!edt, "stateOk:", stateOk, "wrote:", wrote,
             "insertTextType:", edt ? typeof edt.insertText : "无",
             "proto:", protoNames.slice(0, 200));
         return true;
