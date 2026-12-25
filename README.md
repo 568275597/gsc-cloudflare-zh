@@ -1,48 +1,39 @@
-# GSC + Cloudflare 后台菜单中文化油猴脚本
+# 油猴脚本集合（gsc-cloudflare-zh）
 
-在 Google Search Console（GSC）和 Cloudflare 仪表盘界面上，把英文菜单/条目在原文后附 `(中文)` 小字。本地词表对照翻译，不接在线翻译接口。
+本仓库存放自用油猴（Tampermonkey）脚本本体与配套词表；换电脑后可从汇总安装页逐条安装。
 
-## 功能
+## 安装页
 
-- 默认关闭，右下角按钮点开才扫描；关闭开关即清除所有注入标签。
-- 短词跟在原文同一行；一行放不下时整块 `(中文)` 掉到第二行，不在词中间断字。
-- 切换页面 / 内容加载后自动补扫（300ms 防抖，防卡死）。
-- 词表远程拉取：打开页面时自动取最新 `dict.json`，拉取失败用脚本内置兜底词表。
-- 右下角开关可左键长按拖动到任意位置；短按为开关切换。
-- 每次启动自检远程版本，有新版弹出更新提示条，点击拉起油猴更新框；更新完成后提示「已更新到最新脚本」。
-- 脚本本体支持自动更新（`@updateURL` / `@downloadURL` 比对版本号）。
+浏览器打开汇总页，点「安装」按钮，油猴会弹出确认：
 
-## 适用站点
+```
+https://htmlpreview.github.io/?https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/install.html
+```
 
-- `search.google.com` / `*.google.com/search-console/*`
-- `*.dash.cloudflare.com/*`
+> raw 链接在浏览器直接打开可能显示源码；安装按钮由油猴接管。也可直接复制对应 `.user.js` 内容到油猴「新建脚本」保存。
 
-## 文件
+## 脚本清单
 
-| 文件 | 用途 |
-|---|---|
-| `dayu-gsc-cf-translate.user.js` | 完整油猴脚本：框架 + 内置兜底词表 + 远程词表拉取 + 自动更新元数据 |
-| `dict.json` | 远程词表（英文 → 中文），脚本运行时拉取；日常补词条只改这个文件 |
+| 文件 | 适用站点 | 说明 |
+|---|---|---|
+| `wa-translate.user.js` | web.whatsapp.com | WA 双向翻译：收消息译中文，发送前译外文；面板配语言/代理/锁定说法；Key 本地保存 |
+| `dayu-gsc-cf-translate.user.js` | search.google.com / *.dash.cloudflare.com | GSC + Cloudflare 后台菜单中文化；默认关闭；本地 + 远程词表 |
+| `github-chinese.user.js` | github.com / gist / status / skills | 第三方开源（GPL-3.0，原作者 沙漠之子 maboloshi）；词库与更新走 greasyfork 源，本仓库仅备份 |
+| `dict.json` | — | GSC/CF 后台中文化远程词表 |
 
 ## 安装
 
 1. 浏览器装 Tampermonkey（篡改猴）。
-2. 打开下面 raw 链接，油猴弹出安装确认：
-
-```
-https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/dayu-gsc-cf-translate.user.js
-```
-
-3. 点安装。已装过的，重新打开该链接即可更新到最新版本。
+2. 打开上面的安装页，逐条点「安装」；已装过的，重新点对应 raw 链接即可更新。
 
 ## 更新机制
 
-- **词表更新**：只改 `dict.json` 并推送；脚本打开页面时拉取最新词表，无需更新脚本。
-- **脚本本体更新**：改框架、加站点（`@match`）、改排版逻辑后，提升 `@version` 推送；油猴后台按版本号自动检查并安装新版。
+- **WA 翻译 / GSC-CF 中文化**：`@updateURL`/`@downloadURL` 指向本仓库 raw，仓库推送后油猴按版本号自动检查更新；raw 有约 5 分钟 CDN 缓存。
+- **GitHub 中文化**：头部 `@require` 远程加载词库、`@updateURL` 走原作者 greasyfork 源，更新以原作者发布为准。
+- **本地配置**（API Key、代理、锁定说法、翻译缓存）存在油猴存储，不进仓库；换电脑后需重填，或用油猴后台导出 zip 备份整体迁移。
 
-## 已知限制
+## 已知限制（GSC/CF 中文化）
 
-- 带数字/日期/单位、且数字与英文被拆成多个节点的条目，整句对不上，暂不翻译。
-- 输入框 placeholder 占位文字读不到；下拉/弹窗选项展开渲染后才会被补扫到。
+- 带数字/日期/单位、且数字与英文被拆成多个节点的条目整句对不上，暂不翻译。
+- 输入框 placeholder 读不到；下拉/弹窗选项展开渲染后才会被补扫到。
 - 夹在链接（`<a>`）里的文字目前跳过。
-- raw 链接有约 5 分钟 CDN 缓存，刚推送的词条稍后生效。

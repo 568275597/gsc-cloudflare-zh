@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>油猴脚本安装页</title>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 32px 16px; background: #f5f6f8; color: #1f2328; font-family: -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif; }
+  .wrap { max-width: 720px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 0 0 6px; }
+  .sub { color: #656d76; font-size: 13px; margin-bottom: 24px; }
+  .card { background: #fff; border: 1px solid #e5e7eb; border-radius: 12px; padding: 18px; margin-bottom: 16px; }
+  .card h2 { font-size: 16px; margin: 0 0 6px; }
+  .meta { color: #656d76; font-size: 12px; margin-bottom: 10px; }
+  .desc { font-size: 13px; line-height: 1.6; color: #333; margin-bottom: 14px; }
+  .site { display: inline-block; background: #eef2ff; color: #1a56db; border-radius: 6px; padding: 2px 8px; font-size: 12px; margin-right: 6px; }
+  .install { display: inline-block; background: #1a73e8; color: #fff; text-decoration: none; border-radius: 8px; padding: 8px 16px; font-size: 14px; }
+  .install:hover { background: #155bb5; }
+  .note { font-size: 12px; color: #888; margin-top: 10px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>油猴脚本安装页</h1>
+  <div class="sub">换电脑后，先装好 Tampermonkey（篡改猴），再逐条点下面的「安装」按钮，油猴会弹出安装确认。</div>
+
+  <div class="card">
+    <h2>WA 双向翻译</h2>
+    <div class="meta">版本 4.4.4 · 本站自研</div>
+    <div class="desc">
+      <span class="site">web.whatsapp.com</span><br><br>
+      收到消息自动译成中文，发送中文前译成所选目标语言；面板可配置发送语言、代理、锁定常用说法；API Key 保存在本地油猴存储，不进仓库。
+    </div>
+    <a class="install" href="https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js" target="_blank" rel="noopener">安装 / 更新 WA 翻译</a>
+  </div>
+
+  <div class="card">
+    <h2>GSC + Cloudflare 后台中文化</h2>
+    <div class="meta">版本 3.5 · 本站自研</div>
+    <div class="desc">
+      <span class="site">search.google.com</span><span class="site">*.dash.cloudflare.com</span><br><br>
+      在 GSC、Cloudflare 后台英文菜单后附中文；默认关闭，右下角按钮点开才扫描；本地词表 + 远程词表自动拉取。
+    </div>
+    <a class="install" href="https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/dayu-gsc-cf-translate.user.js" target="_blank" rel="noopener">安装 / 更新后台中文化</a>
+  </div>
+
+  <div class="card">
+    <h2>GitHub 中文化插件</h2>
+    <div class="meta">第三方开源 · GPL-3.0 · 原作者 沙漠之子 (maboloshi)</div>
+    <div class="desc">
+      <span class="site">github.com</span><span class="site">gist.github.com</span><span class="site">githubstatus / skills</span><br><br>
+      中文化 GitHub 界面菜单与内容。词库规则与版本更新均走原作者 greasyfork 源，本仓库仅作备份副本；如遇更新以原作者发布为准。
+    </div>
+    <a class="install" href="https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/github-chinese.user.js" target="_blank" rel="noopener">安装 GitHub 中文化</a>
+    <div class="note">注：该脚本头部 @require 远程加载中文词库，需能访问 greasyfork。</div>
+  </div>
+
+  <div class="note">提示：raw 链接在浏览器里直接打开可能显示源码；点击「安装」按钮由油猴接管安装。若页面链接点不动，可把对应 .user.js 内容复制到油猴「新建脚本」里保存。</div>
+</div>
+</body>
+</html>
