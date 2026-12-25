@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AI中文化插件，Gemini
 // @namespace    https://github.com/568275597/gsc-cloudflare-zh
-// @version      1.1.0
+// @version      1.1.1
 // @description  Gemini 网页界面菜单、按钮、提示中文化；远程词表自动拉取；默认关闭，右下角按钮切换，可拖动
 // @author       568275597
 // @match        *://gemini.google.com/*
@@ -87,7 +87,7 @@
     });
   }
 
-  const SCRIPT_VERSION = '1.1.0';
+  const SCRIPT_VERSION = '1.1.1';
   const DOWNLOAD_URL = 'https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/gemini-translate.user.js';
   let updateTip = null;
 
