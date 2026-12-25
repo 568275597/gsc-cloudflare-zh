@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      4.3.6
+// @version      4.3.7
 // @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    const VERSION = "4.3.6";
+    const VERSION = "4.3.7";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
@@ -373,7 +373,8 @@
         }
 
         const matched = () => normText(readInput(inp)) === normText(text);
-        if (!matched()) { inp.innerText = text; fireInput(inp); }
+        if (!matched()) { inp.innerText = text; }
+        fireInput(inp); // 无论是否匹配都派发 input，让 WA 同步 compose 状态、启用发送按钮
 
         const protoNames = edt
             ? Object.getOwnPropertyNames(Object.getPrototypeOf(edt) || {}).filter(x => !x.startsWith("__")).join(",")
@@ -466,15 +467,30 @@
     let sending = false;
     let pendingPreview = null; // { zh, target, lang }
 
+    function sendButton() {
+        return document.querySelector("button[data-testid='compose-btn-send'], [data-testid='send'], [data-icon='send'], button[aria-label*='Send'], button[aria-label*='发送']");
+    }
+    function btnEnabled(btn) {
+        if (!btn) return false;
+        if (btn.disabled) return false;
+        const ad = btn.getAttribute("aria-disabled");
+        if (ad === "true") return false;
+        return true;
+    }
     function submitMessage(input) {
         suppressEnter = true;
-        const btn = document.querySelector("button[data-testid='compose-btn-send'], [data-testid='send'], [data-icon='send'], button[aria-label*='Send'], button[aria-label*='发送']");
-        if (btn) { btn.click(); return; }
         const target = input || getInputBox();
-        if (target) {
-            const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true });
-            target.dispatchEvent(enter);
-        }
+        const trySend = (attempt) => {
+            const btn = sendButton();
+            if (btnEnabled(btn)) { btn.click(); return; }
+            if (target && attempt >= 3) {
+                const enter = new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true });
+                target.dispatchEvent(enter);
+                return;
+            }
+            if (attempt < 3) setTimeout(() => trySend(attempt + 1), 150);
+        };
+        trySend(0);
     }
 
     function getComposeArea() {
@@ -560,7 +576,7 @@
         }
         pendingSent.push({ zh: p.zh, target: finalText });
         if (pendingSent.length > 10) pendingSent.shift();
-        setTimeout(() => submitMessage(input), 200);
+        setTimeout(() => submitMessage(input), 300);
     }
 
     function triggerSendFlow(ev) {
