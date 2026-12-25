@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         AI中文化插件，Gemini
 // @namespace    https://github.com/568275597/gsc-cloudflare-zh
-// @version      1.1.1
+// @version      1.2.0
 // @description  Gemini 网页界面菜单、按钮、提示中文化；远程词表自动拉取；默认关闭，右下角按钮切换，可拖动
 // @author       568275597
 // @match        *://gemini.google.com/*
@@ -87,7 +87,7 @@
     });
   }
 
-  const SCRIPT_VERSION = '1.1.1';
+  const SCRIPT_VERSION = '1.2.0';
   const DOWNLOAD_URL = 'https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/gemini-translate.user.js';
   let updateTip = null;
 
@@ -132,6 +132,10 @@
   let scanning = false;
   let timer = null;
 
+  // 翻译前备份被改动的原文，关闭时写回，做到不刷新还原
+  const textBackup = new Map(); // TextNode -> 原始 data
+  const attrBackup = new Map(); // Element -> { attr: 原始值 }
+
   function hasChinese(s) { return /[一-龥]/.test(s); }
   function norm(s) { return String(s || '').replace(/\s+/g, ' ').trim(); }
 
@@ -149,8 +153,22 @@
       const v = el.getAttribute && el.getAttribute(attr);
       if (!v) return;
       const zh = lookup(v);
-      if (zh && zh !== v) el.setAttribute(attr, zh);
+      if (zh && zh !== v) {
+        if (!attrBackup.has(el)) attrBackup.set(el, {});
+        const b = attrBackup.get(el);
+        if (!(attr in b)) b[attr] = v; // 只备份第一次的原值
+        el.setAttribute(attr, zh);
+      }
     });
+  }
+
+  function restore() {
+    textBackup.forEach((orig, n) => { try { n.data = orig; } catch (e) {} });
+    textBackup.clear();
+    attrBackup.forEach((b, el) => {
+      Object.keys(b).forEach(attr => { try { el.setAttribute(attr, b[attr]); } catch (e) {} });
+    });
+    attrBackup.clear();
   }
 
   function scan() {
@@ -164,14 +182,17 @@
       if (!el) continue;
       if (SKIP_TAGS.includes(el.tagName)) continue;
       if (el.closest('svg')) continue;
+      if (el.closest('[contenteditable]')) continue; // 不翻译输入框内已输入的内容
       const zh = lookup(n.textContent);
-      if (zh !== null) n.data = zh;
+      if (zh !== null) {
+        if (!textBackup.has(n)) textBackup.set(n, n.data);
+        n.data = zh;
+      }
     }
 
-    document.querySelectorAll('button, a, [aria-label], [title], [placeholder]').forEach(el => {
-      if (SKIP_TAGS.includes(el.tagName)) return;
-      translateAttrs(el);
-    });
+    // 属性翻译不按标签跳过：确保输入框 placeholder 等也能翻
+    document.querySelectorAll('[aria-label], [title], [placeholder]').forEach(el => translateAttrs(el));
+    document.querySelectorAll('button, a').forEach(el => translateAttrs(el));
 
     scanning = false;
   }
@@ -224,7 +245,7 @@
       } else {
         btn.textContent = '译: 关';
         btn.style.background = '#888';
-        location.reload(); // 直接替换无法回退，关闭后刷新还原
+        restore(); // 写回备份原文，不刷新页面还原
       }
     };
     updateTip = document.createElement('div');
