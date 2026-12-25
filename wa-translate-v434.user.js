@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      4.3.3
+// @version      4.3.4
 // @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    const VERSION = "4.3.3";
+    const VERSION = "4.3.4";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
@@ -792,51 +792,66 @@
         return h ? h.parentElement : null;
     }
 
+    let paneGrip = null, paneHandle = null, paneRoot = null, paneRootW = 0;
+
+    const PANE_MIN = 65, PANE_MAX = 460;
+
+    function applyPaneWidth(w) {
+        if (!paneRoot) return;
+        paneRoot.style.flexGrow = "0";
+        paneRoot.style.flexShrink = "0";
+        paneRoot.style.flexBasis = "auto";
+        paneRoot.style.width = w + "px";
+    }
+
+    function placePaneGrip() {
+        if (!paneGrip || !paneRoot) return;
+        const r = paneRoot.getBoundingClientRect();
+        paneGrip.style.left = (r.right - 3) + "px";
+    }
+
+    function onPaneDown(e) {
+        e.preventDefault();
+        e.stopPropagation();
+        paneRoot = getSideRoot(); // 拖拽前刷新最新左列
+        const startX = e.clientX, startW = paneRootW;
+        const onMove = (ev) => {
+            let w = startW + (ev.clientX - startX);
+            w = Math.min(PANE_MAX, Math.max(PANE_MIN, w));
+            paneRootW = w;
+            applyPaneWidth(w);
+            placePaneGrip();
+        };
+        const onUp = () => {
+            document.removeEventListener("mousemove", onMove);
+            document.removeEventListener("mouseup", onUp);
+            GM_setValue("wa_sideroot_width", paneRootW);
+        };
+        document.addEventListener("mousemove", onMove);
+        document.addEventListener("mouseup", onUp);
+    }
+
     function buildPaneGrip() {
         const root = getSideRoot();
-        if (!root || document.getElementById("wa-pane-grip")) return;
+        if (!root) return;
+        paneRoot = root;
 
         const saved = GM_getValue("wa_sideroot_width", "");
-        let rootW = saved ? parseInt(saved, 10) : Math.round(root.getBoundingClientRect().width);
-        rootW = Math.min(460, Math.max(180, rootW));
-        // 只调宽度，不碰高度 / flexBasis，避免底部按钮行被压缩
-        const applyW = (w) => {
-            root.style.flexGrow = "0";
-            root.style.flexShrink = "0";
-            root.style.flexBasis = "auto";
-            root.style.width = w + "px";
-        };
-        if (saved) applyW(rootW); // 无存档时保留 WA 原始宽度
+        paneRootW = saved ? parseInt(saved, 10) : Math.round(root.getBoundingClientRect().width);
+        paneRootW = Math.min(PANE_MAX, Math.max(PANE_MIN, paneRootW));
+        if (saved) applyPaneWidth(paneRootW);
 
-        const grip = document.createElement("div");
-        grip.id = "wa-pane-grip";
-        const handle = document.createElement("div");
-        handle.id = "wa-pane-grip-handle";
-        grip.appendChild(handle);
-        document.body.appendChild(grip);
-        const place = () => { const r = root.getBoundingClientRect(); grip.style.left = (r.right - 3) + "px"; };
-        place();
-        window.addEventListener("resize", place);
-
-        handle.addEventListener("mousedown", (e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            const startX = e.clientX, startW = rootW;
-            const onMove = (ev) => {
-                let w = startW + (ev.clientX - startX);
-                w = Math.min(460, Math.max(180, w));
-                rootW = w;
-                applyW(w);
-                place();
-            };
-            const onUp = () => {
-                document.removeEventListener("mousemove", onMove);
-                document.removeEventListener("mouseup", onUp);
-                GM_setValue("wa_sideroot_width", rootW);
-            };
-            document.addEventListener("mousemove", onMove);
-            document.addEventListener("mouseup", onUp);
-        });
+        if (!paneGrip) {
+            paneGrip = document.createElement("div");
+            paneGrip.id = "wa-pane-grip";
+            paneHandle = document.createElement("div");
+            paneHandle.id = "wa-pane-grip-handle";
+            paneGrip.appendChild(paneHandle);
+            document.body.appendChild(paneGrip);
+            paneHandle.addEventListener("mousedown", onPaneDown);
+            window.addEventListener("resize", placePaneGrip);
+        }
+        placePaneGrip();
     }
 
     function boot() {
@@ -848,6 +863,8 @@
         showUpgradeToastIfNeeded();
         hookSend();
         observeMessages();
+        // WA 布局晚于脚本就绪，延时多次校正把手位置
+        [400, 1000, 1800].forEach((t) => setTimeout(placePaneGrip, t));
         console.log("✅ WA 双向翻译面板 v" + VERSION + " 加载完毕");
     }
 
