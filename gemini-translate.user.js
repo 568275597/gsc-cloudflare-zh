@@ -1,10 +1,11 @@
 // ==UserScript==
-// @name         AI中文化插件，Gemini
+// @name         AI中文化插件，Gemini / Designer
 // @namespace    https://github.com/568275597/gsc-cloudflare-zh
-// @version      1.2.0
-// @description  Gemini 网页界面菜单、按钮、提示中文化；远程词表自动拉取；默认关闭，右下角按钮切换，可拖动
+// @version      1.3.0
+// @description  Gemini 与 Microsoft Designer 网页界面菜单、按钮、提示中文化；按站点远程拉取词表；默认关闭，右下角按钮切换，可拖动
 // @author       568275597
 // @match        *://gemini.google.com/*
+// @match        *://designer.microsoft.com/*
 // @connect      raw.githubusercontent.com
 // @grant        GM_xmlhttpRequest
 // @grant        GM_getValue
@@ -66,7 +67,10 @@
     for (const k of Object.keys(DICT)) DICT_LOWER[k.toLowerCase()] = DICT[k];
   }
   rebuildLower();
-  const DICT_URL = 'https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/gemini-dict.json';
+  const IS_DESIGNER = /designer\.microsoft\.com/.test(location.hostname);
+  const DICT_URL = IS_DESIGNER
+    ? 'https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/designer-dict.json'
+    : 'https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/gemini-dict.json';
 
   function loadRemoteDict(cb) {
     if (typeof GM_xmlhttpRequest !== 'function') { cb && cb(); return; }
@@ -87,7 +91,7 @@
     });
   }
 
-  const SCRIPT_VERSION = '1.2.0';
+  const SCRIPT_VERSION = '1.3.0';
   const DOWNLOAD_URL = 'https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/gemini-translate.user.js';
   let updateTip = null;
 
