@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      4.3.8
+// @version      4.3.9
 // @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    const VERSION = "4.3.8";
+    const VERSION = "4.3.9";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
@@ -464,6 +464,7 @@
 
     // ---------- 拦截发送：译后在输入框上方预览，回车确认发送 ----------
     let suppressEnter = false;
+    let suppressClick = false;
     let sending = false;
     let pendingPreview = null; // { zh, target, lang }
 
@@ -482,7 +483,7 @@
         const target = input || getInputBox();
         const trySend = (attempt) => {
             const btn = sendButton();
-            if (btnEnabled(btn)) { btn.click(); return; }
+            if (btnEnabled(btn)) { suppressClick = true; btn.click(); return; }
             if (target && attempt >= 3) {
                 const enter = new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true });
                 target.dispatchEvent(enter);
@@ -633,6 +634,7 @@
 
         // 同时拦截绿色发送按钮点击
         document.addEventListener("click", (ev) => {
+            if (suppressClick) { suppressClick = false; return; } // 合成点击放行
             const t = ev.target;
             if (!t || !t.closest) return;
             if (t.closest("button[data-testid='compose-btn-send'], [data-testid='send'], button[aria-label*='Send'], button[aria-label*='发送'], [data-icon='send']")) {
