@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      4.3.9
+// @version      4.3.10
 // @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    const VERSION = "4.3.9";
+    const VERSION = "4.3.10";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
@@ -479,12 +479,12 @@
         return true;
     }
     function submitMessage(input) {
-        suppressEnter = true;
         const target = input || getInputBox();
         const trySend = (attempt) => {
             const btn = sendButton();
             if (btnEnabled(btn)) { suppressClick = true; btn.click(); return; }
             if (target && attempt >= 3) {
+                suppressEnter = true;
                 const enter = new KeyboardEvent("keydown", { key: "Enter", code: "Enter", keyCode: 13, which: 13, bubbles: true, cancelable: true });
                 target.dispatchEvent(enter);
                 return;
@@ -492,6 +492,8 @@
             if (attempt < 3) setTimeout(() => trySend(attempt + 1), 150);
         };
         trySend(0);
+        // 兜底：合成事件若未被自身监听消费，标志位复位，避免下一条回车被静默放行不翻译
+        setTimeout(() => { suppressEnter = false; suppressClick = false; }, 500);
     }
 
     function getComposeArea() {
