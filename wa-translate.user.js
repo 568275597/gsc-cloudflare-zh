@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      4.3.11
+// @version      4.3.12
 // @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    const VERSION = "4.3.11";
+    const VERSION = "4.3.12";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
@@ -132,12 +132,12 @@
     // ---------- 翻译 ----------
     const LANG_LABEL = { zh: "简体中文", en: "英文", id: "印尼语", hi: "印地语", bn: "孟加拉语" };
     function sysPromptFor(targetLang) {
-        const base = "你是专业的外贸即时通讯翻译，服务于针织机械设备厂家与海外客户的 WhatsApp 聊天。把用户给出的句子翻译成目标语言：口语自然、简短礼貌、符合商务聊天习惯；中文省略的主语或宾语按商务语境用自然指代补全，不要逐字硬译；保留原句语气与简短程度，不堆砌敬语、不扩写、不加额外寒暄。除译文本身外不要输出任何文字，不要自我介绍、开场白、解释或说明。";
+        const base = "你是外贸即时通讯翻译，服务于针织机械设备厂家与海外客户的 WhatsApp 聊天。把用户给出的句子翻译成目标语言：译文长度尽量和原句一致、简短忠实；中文省略的主语、宾语或其他成分不要强行补出，不要添加原句没有的名词、状态词、主语或敬语；保留原句的口语语气和疑问/肯定口气，不扩写、不加寒暄。除译文本身外不要输出任何文字，不要自我介绍、开场白、解释或说明。";
         if (targetLang === "zh") return base + " 目标语言：简体中文，简洁准确、通顺自然。";
-        if (targetLang === "en") return base + " 目标语言：英文，要像外贸业务员在 WhatsApp 上自然发出的短句，地道不生硬，避免翻译腔。";
-        if (targetLang === "id") return base + " 目标语言：地道印尼语，商务聊天自然得体。";
-        if (targetLang === "hi") return base + " 目标语言：地道印地语，商务聊天自然得体。";
-        if (targetLang === "bn") return base + " 目标语言：地道孟加拉语，商务聊天自然得体。";
+        if (targetLang === "en") return base + " 目标语言：英文，用最简短的日常口语，像业务员随手发出的短句，地道不生硬。";
+        if (targetLang === "id") return base + " 目标语言：地道印尼语，简短自然。";
+        if (targetLang === "hi") return base + " 目标语言：地道印地语，简短自然。";
+        if (targetLang === "bn") return base + " 目标语言：地道孟加拉语，简短自然。";
         return base;
     }
 
@@ -229,7 +229,7 @@
         catch (e) { return {}; }
     }
     function writeCache(c) { GM_setValue("wa_trans_cache", c); }
-    function cacheKey(targetLang, text) { return "v2::" + targetLang + "::" + text; }
+    function cacheKey(targetLang, text) { return "v3::" + targetLang + "::" + text; }
     function getCached(targetLang, text) {
         const hit = readCache()[cacheKey(targetLang, text)];
         return hit && hit.t ? hit.t : null;
