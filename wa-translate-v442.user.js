@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      4.4.1
+// @version      4.4.2
 // @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    const VERSION = "4.4.1";
+    const VERSION = "4.4.2";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
@@ -278,7 +278,7 @@
     // 生成同一句中文在目标语言下的几个候选说法（带中文释义）
     async function fetchVariants(zh, lang) {
         const label = LANG_LABEL[lang] || lang;
-        const sys = `你是外贸 WhatsApp 口语助手。把用户给的中文短句译成${label}，给出 3 个自然、简短、地道的不同说法；若这句中文有多种含义或语气，按不同含义各给一条。严格只输出 JSON 数组，每条 {"text":"译文","note":"简短中文含义或语气"}，不要输出 JSON 以外的任何文字。`;
+        const sys = `你是外贸 WhatsApp 口语助手。把用户给的中文短句译成${label}，给出 3 个自然、简短、地道的不同说法；若这句中文有多种含义，按不同含义各给一条。严格只输出 JSON 数组，每条 {"text":"译文","note":"该译文的中文直译（字面意思，简短几个字）"}；note 只写字面直译，不要写用法说明、语气、适用场景或推荐程度，不要输出 JSON 以外的任何文字。`;
         const r = await chatComplete([
             { role: "system", content: sys },
             { role: "user", content: `中文句子：${zh}\n目标语言：${label}` }
