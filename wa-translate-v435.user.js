@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      4.3.4
+// @version      4.3.5
 // @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    const VERSION = "4.3.4";
+    const VERSION = "4.3.5";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
@@ -767,6 +767,7 @@
         st.id = "wa-layout-css";
         st.textContent = `
             :root { --wa-panel-w: 252px; }
+            body { background-color: #075e54 !important; background-image: none !important; }
             #main { margin-right: var(--wa-panel-w) !important; }
             #wa-panel-popup { right: 0 !important; left: auto !important; }
             #wa-panel-grip { position: absolute; left: -3px; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 10; }
@@ -790,6 +791,29 @@
         if (side && side.parentElement) return side.parentElement;
         const h = document.querySelector('header[data-testid="chatlist-header"]');
         return h ? h.parentElement : null;
+    }
+
+    function getChatCol() {
+        const full = document.querySelector('[data-testid="drawer-fullscreen"]');
+        const side = getSideRoot();
+        if (!full) return null;
+        for (const el of full.children) {
+            if (el !== side && el.getBoundingClientRect().width > 200) return el;
+        }
+        return null;
+    }
+
+    // 去掉列之间的 1px 分隔边框；聊天列背景透明，露出 body 深绿底色
+    function fixChrome() {
+        const full = document.querySelector('[data-testid="drawer-fullscreen"]');
+        if (full) {
+            for (const el of full.children) {
+                el.style.borderLeft = "none";
+                el.style.borderRight = "none";
+            }
+        }
+        const chat = getChatCol();
+        if (chat) chat.style.background = "transparent";
     }
 
     let paneGrip = null, paneHandle = null, paneRoot = null, paneRootW = 0;
@@ -859,12 +883,13 @@
         if (!getApiKey()) promptKey();
         buildPanel();
         buildPaneGrip();
+        fixChrome();
         checkVersion();
         showUpgradeToastIfNeeded();
         hookSend();
         observeMessages();
-        // WA 布局晚于脚本就绪，延时多次校正把手位置
-        [400, 1000, 1800].forEach((t) => setTimeout(placePaneGrip, t));
+        // WA 布局晚于脚本就绪，延时多次校正把手位置与边框/背景
+        [400, 1000, 1800].forEach((t) => setTimeout(() => { placePaneGrip(); fixChrome(); }, t));
         console.log("✅ WA 双向翻译面板 v" + VERSION + " 加载完毕");
     }
 
@@ -872,6 +897,7 @@
     const keepAlive = new MutationObserver(() => {
         if (!document.getElementById("wa-panel-popup")) buildPanel();
         buildPaneGrip();
+        fixChrome();
     });
 
     setTimeout(() => {
