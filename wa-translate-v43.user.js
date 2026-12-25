@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      4.3.2
+// @version      4.3.3
 // @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    const VERSION = "4.3.2";
+    const VERSION = "4.3.3";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
@@ -655,7 +655,6 @@
         `;
 
         document.body.appendChild(popup);
-        applyPanelOffset();
 
         // 左缘拖拽调整面板宽度
         const grip = popup.querySelector("#wa-panel-grip");
@@ -668,8 +667,6 @@
                 panelW = w;
                 popup.style.width = w + "px";
                 document.documentElement.style.setProperty("--wa-panel-w", w + "px");
-                const chat = getChatCol();
-                if (chat) chat.style.marginRight = w + "px";
             };
             const onUp = () => {
                 document.removeEventListener("mousemove", onMove);
@@ -770,6 +767,7 @@
         st.id = "wa-layout-css";
         st.textContent = `
             :root { --wa-panel-w: 252px; }
+            #main { margin-right: var(--wa-panel-w) !important; }
             #wa-panel-popup { right: 0 !important; left: auto !important; }
             #wa-panel-grip { position: absolute; left: -3px; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 10; }
             #wa-panel-grip:hover, #wa-panel-grip:active { background: #1a73e8; }
@@ -780,15 +778,10 @@
         document.documentElement.appendChild(st);
     }
 
-    // 整行容器（含左列 + 聊天/欢迎列）
-    function getFullRow() {
-        return document.querySelector('[data-testid="drawer-fullscreen"]');
-    }
-
-    // 左侧整列（标题 + 搜索 + 会话列表 + 底部按钮）
-    function getSideCol() {
+    // 左侧整列（标题 + 搜索 + 会话列表 + 底部按钮）右缘拖拽调宽
+    function getSideRoot() {
         const side = document.querySelector("#side");
-        const full = getFullRow();
+        const full = document.querySelector('[data-testid="drawer-fullscreen"]');
         if (full && side) {
             for (const el of full.children) {
                 if (el.contains(side)) return el;
@@ -799,31 +792,13 @@
         return h ? h.parentElement : null;
     }
 
-    // 中间聊天/欢迎列（左列之外的宽子项）
-    function getChatCol() {
-        const full = getFullRow();
-        if (!full) return null;
-        const side = getSideCol();
-        for (const el of full.children) {
-            if (el !== side && el.getBoundingClientRect().width > 200) return el;
-        }
-        return null;
-    }
-
-    // 给聊天列让出面板宽度（页面无 #main，运行时定位容器）
-    function applyPanelOffset() {
-        const w = parseInt(GM_getValue("wa_panel_width", "252"), 10) || 252;
-        const chat = getChatCol();
-        if (chat) chat.style.marginRight = w + "px";
-    }
-
     function buildPaneGrip() {
-        const root = getSideCol();
+        const root = getSideRoot();
         if (!root || document.getElementById("wa-pane-grip")) return;
 
         const saved = GM_getValue("wa_sideroot_width", "");
         let rootW = saved ? parseInt(saved, 10) : Math.round(root.getBoundingClientRect().width);
-        rootW = Math.min(460, Math.max(220, rootW));
+        rootW = Math.min(460, Math.max(180, rootW));
         // 只调宽度，不碰高度 / flexBasis，避免底部按钮行被压缩
         const applyW = (w) => {
             root.style.flexGrow = "0";
@@ -849,7 +824,7 @@
             const startX = e.clientX, startW = rootW;
             const onMove = (ev) => {
                 let w = startW + (ev.clientX - startX);
-                w = Math.min(460, Math.max(220, w));
+                w = Math.min(460, Math.max(180, w));
                 rootW = w;
                 applyW(w);
                 place();
@@ -880,7 +855,6 @@
     const keepAlive = new MutationObserver(() => {
         if (!document.getElementById("wa-panel-popup")) buildPanel();
         buildPaneGrip();
-        applyPanelOffset();
     });
 
     setTimeout(() => {
