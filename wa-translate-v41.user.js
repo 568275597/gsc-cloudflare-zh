@@ -1,0 +1,833 @@
+// ==UserScript==
+// @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
+// @namespace    http://tampermonkey.net/
+// @version      4.1
+// @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
+// @author       You
+// @match        https://web.whatsapp.com/*
+// @grant        GM_xmlhttpRequest
+// @grant        GM_setValue
+// @grant        GM_getValue
+// @connect      raw.githubusercontent.com
+// @connect      ark.cn-beijing.volces.com
+// @updateURL    https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js
+// @downloadURL  https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js
+// ==/UserScript==
+
+(function() {
+    'use strict';
+
+    const VERSION = "4.1";
+    const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
+    const MODEL_ID = "doubao-seed-2-2-turbo-261215";
+    const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
+
+    const LANG_MAP = {
+        "en": "英文",
+        "id": "印尼语",
+        "hi": "印地语",
+        "bn": "孟加拉语",
+        "off": "关闭发送翻译"
+    };
+    const DEFAULT_SEND_TARGET = "en";
+
+    const DEFAULT_QUICK_REPLIES = [
+        "Hi, this is DAYU from China. We manufacture circular knitting machines. May I know your requirements?",
+        "What machine type and cylinder size are you looking for? I can send the matching catalog.",
+        "You can check our machines on our official website: https://fjdayumachine.xyz/",
+        "Hi, just following up on my last message. Any questions about the machines? I'm glad to help.",
+        "For the model you need, I'll quote the best factory price. Could you share your email for details?"
+    ];
+
+    // ---------- 本地存储 ----------
+    function getApiKey() { return GM_getValue("wa_trans_api_key", ""); }
+    function saveApiKey(key) { GM_setValue("wa_trans_api_key", key.trim()); }
+
+    function getChatSetting(chatId) {
+        const all = GM_getValue("wa_chat_settings", {});
+        return all[chatId] || { sendTo: DEFAULT_SEND_TARGET };
+    }
+    function setChatSetting(chatId, sendTo) {
+        const all = GM_getValue("wa_chat_settings", {});
+        all[chatId] = { sendTo };
+        GM_setValue("wa_chat_settings", all);
+    }
+
+    function getProxyStr() { return GM_getValue("wa_proxy", "").trim(); }
+    function saveProxyStr(v) { GM_setValue("wa_proxy", v.trim()); }
+    function getProxyEnabled() { return GM_getValue("wa_proxy_enabled", "0") === "1"; }
+    function setProxyEnabled(b) { GM_setValue("wa_proxy_enabled", b ? "1" : "0"); }
+    function getTransEnabled() { return GM_getValue("wa_trans_enabled", "1") === "1"; }
+    function setTransEnabled(b) { GM_setValue("wa_trans_enabled", b ? "1" : "0"); }
+    function parseProxy() {
+        if (!getProxyEnabled()) return null;
+        const v = getProxyStr();
+        if (!v) return null;
+        const parts = v.split(":");
+        const host = parts[0];
+        if (!host) return null;
+        return { type: "http", host: host, port: parseInt(parts[1], 10) || 8080 };
+    }
+
+    function getQuickReplies() {
+        const q = GM_getValue("wa_quick_replies", null);
+        return Array.isArray(q) && q.length ? q.slice() : DEFAULT_QUICK_REPLIES.slice();
+    }
+    function saveQuickReplies(list) { GM_setValue("wa_quick_replies", list); }
+
+    function promptKey() {
+        const oldKey = getApiKey();
+        const newKey = prompt("请输入火山方舟 API Key：", oldKey);
+        if (newKey === null) return false;
+        saveApiKey(newKey);
+        return !!newKey;
+    }
+
+    // ---------- 版本自检 ----------
+    function parseVersion(v) { return String(v).split('.').map(n => parseInt(n, 10) || 0); }
+    function isNewer(remote, local) {
+        const r = parseVersion(remote), l = parseVersion(local);
+        for (let i = 0; i < Math.max(r.length, l.length); i++) {
+            if ((r[i] || 0) > (l[i] || 0)) return true;
+            if ((r[i] || 0) < (l[i] || 0)) return false;
+        }
+        return false;
+    }
+    let remoteVer = "";
+    function checkVersion() {
+        const verEl = document.getElementById("wa-ver-remote");
+        if (verEl) verEl.textContent = "检测中…";
+        GM_xmlhttpRequest({
+            method: "GET",
+            url: REMOTE_JS_URL + '?t=' + Date.now(),
+            onload(res) {
+                const m = String(res.responseText || '').match(/@version\s+(\S+)/);
+                if (!m) { if (verEl) verEl.textContent = "检测失败"; return; }
+                remoteVer = m[1];
+                if (verEl) verEl.textContent = "远程 v" + remoteVer;
+                if (isNewer(remoteVer, VERSION)) {
+                    if (confirm(`检测到新版本 v${remoteVer}，是否打开更新页面？`)) {
+                        window.open(REMOTE_JS_URL, "_blank");
+                    }
+                } else {
+                    showToast("已是最新版本 v" + VERSION);
+                }
+            },
+            onerror() { if (verEl) verEl.textContent = "检测失败"; }
+        });
+    }
+
+    function showUpgradeToastIfNeeded() {
+        const last = GM_getValue("wa_last_ver", "");
+        if (last && isNewer(VERSION, last)) {
+            const t = document.createElement('div');
+            t.textContent = `已更新到最新脚本 v${VERSION}`;
+            t.style.cssText = 'position:fixed;left:50%;bottom:40px;transform:translateX(-50%);z-index:999999;background:#1a73e8;color:#fff;padding:8px 16px;border-radius:20px;font-size:13px;box-shadow:0 2px 8px rgba(0,0,0,.3);';
+            document.body.appendChild(t);
+            setTimeout(() => t.remove(), 4000);
+        }
+        GM_setValue("wa_last_ver", VERSION);
+    }
+
+    // ---------- 翻译 ----------
+    const LANG_LABEL = { zh: "简体中文", en: "英文", id: "印尼语", hi: "印地语", bn: "孟加拉语" };
+    function sysPromptFor(targetLang) {
+        const base = "你是专业外贸翻译。只把用户给出的句子翻译成目标语言；严禁自我介绍、严禁开场白、严禁补充解释或说明、严禁扩写、补充或改写内容；除译文本身外不要输出任何文字。";
+        if (targetLang === "zh") return base + " 目标语言：简体中文，简洁准确。";
+        if (targetLang === "en") return base + " 目标语言：简短地道的商务英文（针织机械外贸场景）。";
+        if (targetLang === "id") return base + " 目标语言：地道印尼语（针织机械外贸场景）。";
+        if (targetLang === "hi") return base + " 目标语言：地道印地语（针织机械外贸场景）。";
+        if (targetLang === "bn") return base + " 目标语言：地道孟加拉语（针织机械外贸场景）。";
+        return base;
+    }
+
+    // 返回 { text, usage:{ total_tokens } }
+    function translateText(text, targetLang) {
+        return new Promise((resolve, reject) => {
+            const apiKey = getApiKey();
+            if (!apiKey) { reject(new Error("未配置 API Key")); return; }
+            const opts = {
+                method: "POST",
+                url: API_URL,
+                headers: {
+                    "Content-Type": "application/json",
+                    "Authorization": `Bearer ${apiKey}`
+                },
+                data: JSON.stringify({
+                    model: MODEL_ID,
+                    thinking: { type: "disabled" },
+                    messages: [
+                        { role: "system", content: sysPromptFor(targetLang) },
+                        { role: "user", content: `把下面内容翻译成${LANG_LABEL[targetLang] || targetLang}，只输出译文，不要解释或开场白：\n` + text }
+                    ],
+                    temperature: 0.2
+                }),
+                timeout: 12000,
+                onload(res) {
+                    try {
+                        const json = JSON.parse(res.responseText);
+                        if (json.error) {
+                            reject(new Error(json.error.message || ("接口错误 " + res.status)));
+                            return;
+                        }
+                        const t = json.choices?.[0]?.message?.content?.trim();
+                        const usage = json.usage || {};
+                        if (t) { resolve({ text: t, usage: usage }); }
+                        else { reject(new Error("返回内容为空 (" + res.status + ")")); }
+                    } catch (e) { reject(e); }
+                },
+                onerror: () => reject(new Error("网络请求失败，无法连接方舟接口")),
+                ontimeout: () => reject(new Error("请求超时（12 秒）"))
+            };
+            const px = parseProxy();
+            if (px) opts.proxy = px; // 仅 Firefox 生效；Chrome/Edge 需在浏览器/油猴全局代理中配置
+            GM_xmlhttpRequest(opts);
+        });
+    }
+
+    function errMsg(e) {
+        if (!e) return "未知错误";
+        if (typeof e === "string") return e;
+        return e.message || (e.error && e.error.message) || JSON.stringify(e);
+    }
+
+    function hasChinese(s) { return /[一-龥]/.test(s); }
+
+    function escapeHtml(s) {
+        return String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+    }
+
+    function showToast(text, isError) {
+        let t = document.createElement('div');
+        t.textContent = text;
+        t.style.cssText = 'position:fixed;left:50%;bottom:40px;transform:translateX(-50%);z-index:999999;padding:8px 16px;border-radius:20px;font-size:13px;color:#fff;background:' + (isError ? '#d93025' : '#1a73e8') + ';box-shadow:0 2px 8px rgba(0,0,0,.3);';
+        document.body.appendChild(t);
+        setTimeout(() => t.remove(), 4000);
+    }
+
+    function fallbackCopy(text) {
+        const ta = document.createElement("textarea");
+        ta.value = text;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand("copy"); showToast("译文已复制"); }
+        catch (e) { showToast("复制失败", true); }
+        ta.remove();
+    }
+    function copyText(text) {
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(text).then(() => showToast("译文已复制")).catch(() => fallbackCopy(text));
+        } else {
+            fallbackCopy(text);
+        }
+    }
+    const CACHE_LIMIT = 800;
+    function readCache() {
+        try { return GM_getValue("wa_trans_cache", {}) || {}; }
+        catch (e) { return {}; }
+    }
+    function writeCache(c) { GM_setValue("wa_trans_cache", c); }
+    function cacheKey(targetLang, text) { return "v1::" + targetLang + "::" + text; }
+    function getCached(targetLang, text) {
+        const hit = readCache()[cacheKey(targetLang, text)];
+        return hit && hit.t ? hit.t : null;
+    }
+    function setCached(targetLang, text, translated) {
+        const c = readCache();
+        const keys = Object.keys(c);
+        if (keys.length >= CACHE_LIMIT) {
+            // 淘汰最早写入的一半
+            keys.sort((a, b) => (c[a].at || 0) - (c[b].at || 0));
+            for (let i = 0; i < CACHE_LIMIT / 2; i++) delete c[keys[i]];
+        }
+        c[cacheKey(targetLang, text)] = { t: translated, at: Date.now() };
+        writeCache(c);
+    }
+
+    // 带缓存的翻译：命中本地缓存则不请求接口
+    async function translateCached(text, targetLang) {
+        const cached = getCached(targetLang, text);
+        if (cached) return { text: cached, usage: null, cached: true };
+        const r = await translateText(text, targetLang);
+        setCached(targetLang, text, r.text);
+        return { text: r.text, usage: r.usage, cached: false };
+    }
+
+    // ---------- 会话标识 ----------
+    function getCurrentChatId() {
+        const header = document.querySelector("header [data-testid='conversation-header'] span");
+        return header?.innerText?.trim() || "default";
+    }
+
+    function getInputBox() {
+        const sels = [
+            "footer [data-testid='conversation-compose-box-input']",
+            "footer div[contenteditable='true'][data-tab]",
+            "footer [contenteditable][role='textbox']",
+            "[data-testid='compose-box'] [contenteditable]",
+            "[data-testid='message-text-editor']",
+            "div[contenteditable][role='textbox']",
+            "[contenteditable='true'][role='textbox']",
+            "footer div[contenteditable]"
+        ];
+        for (const s of sels) {
+            const list = document.querySelectorAll(s);
+            if (list.length) return list[list.length - 1];
+        }
+        const inFooter = document.querySelector("footer [contenteditable]");
+        if (inFooter) return inFooter;
+        const all = [...document.querySelectorAll("[contenteditable]")]
+            .filter(e => e.getAttribute("role") === "textbox");
+        return all[all.length - 1] || null;
+    }
+    function debugEditable() {
+        return [...document.querySelectorAll("[contenteditable]")].map(e => ({
+            testid: e.getAttribute("data-testid"),
+            role: e.getAttribute("role"),
+            ce: e.getAttribute("contenteditable"),
+            cls: String(e.className || "").slice(0, 50)
+        }));
+    }
+    function readInput(inp) { return (inp.innerText || inp.textContent || "").trim(); }
+    function normText(s) { return String(s || "").replace(/\s+/g, ""); }
+
+    function fireInput(inp) {
+        const ev = (typeof InputEvent !== "undefined")
+            ? new InputEvent("input", { bubbles: true })
+            : new Event("input", { bubbles: true });
+        inp.dispatchEvent(ev);
+    }
+
+    // 主世界注入执行（隔离世界 focus/选区不作用于主世界编辑器，execCommand 会静默失败）
+    function injectMainWorld(code) {
+        const s = document.createElement("script");
+        s.textContent = code;
+        document.documentElement.appendChild(s);
+        s.remove();
+    }
+
+    // 沿 React fiber 找 Lexical 编辑器实例（__editor）
+    function findLexicalEditor(el) {
+        let fk = "";
+        try { fk = Object.keys(el).find(k => k.startsWith("__reactFiber") || k.startsWith("__reactInternalInstance")) || ""; } catch (e) { return null; }
+        let f = el[fk], n = 0;
+        const hit = (v) => {
+            if (!v || typeof v !== "object") return null;
+            // 容器对象再解一层：__editor 才是真 Editor 实例
+            if ("__editor" in v && v.__editor && typeof v.__editor === "object") return v.__editor;
+            if ("getEditorState" in v) return v;
+            return null;
+        };
+        while (f && n++ < 25) {
+            const p = f.memoizedProps || {};
+            for (const k of Object.keys(p)) { const h = hit(p[k]); if (h) return h; }
+            const st = f.memoizedState;
+            if (st && typeof st === "object") { const h = hit(st); if (h) return h; }
+            f = f.return;
+        }
+        return null;
+    }
+
+    // 回填：隔离世界直接找 Lexical 实例清空，再 insertText 写入（主世界 inline script 被 WA CSP 拦截，不可用）
+    function setInputText(text) {
+        const inp = getInputBox();
+        if (!inp) return false;
+        inp.focus();
+
+        let edt = null;
+        try { edt = findLexicalEditor(inp); } catch (e) { console.warn("[WA翻译] 找实例异常", e); }
+
+        const empty = {"root":{"children":[{"children":[],"direction":null,"format":"","indent":0,"type":"paragraph","version":1}],"direction":null,"format":"","indent":0,"type":"root","version":1}};
+        let cleared = false;
+        if (edt && edt.setEditorState && edt.parseEditorState) {
+            try { edt.setEditorState(edt.parseEditorState(empty)); cleared = true; } catch (e) { console.warn("[WA翻译] Lexical 清空失败", e); }
+        }
+
+        let wrote = false;
+        // 优先走 Lexical 编辑器实例公开方法插入
+        if (edt && typeof edt.insertText === "function") {
+            try { edt.insertText(text); wrote = normText(readInput(inp)) === normText(text); }
+            catch (e) { console.warn("[WA翻译] 实例 insertText 失败", e); }
+        }
+        // 兜底：execCommand 模拟键盘输入
+        if (!wrote) {
+            try { document.execCommand("insertText", false, text); } catch (e) { /* ignore */ }
+        }
+
+        const matched = () => normText(readInput(inp)) === normText(text);
+        if (!matched()) { inp.innerText = text; fireInput(inp); }
+
+        const protoNames = edt
+            ? Object.getOwnPropertyNames(Object.getPrototypeOf(edt) || {}).filter(x => !x.startsWith("__")).join(",")
+            : "无";
+        console.warn("[WA翻译] 填值读回:", JSON.stringify(readInput(inp)), "目标:", JSON.stringify(text),
+            "matched:", matched(), "editor:", !!edt, "cleared:", cleared, "wrote:", wrote,
+            "insertTextType:", edt ? typeof edt.insertText : "无",
+            "proto:", protoNames.slice(0, 200));
+        return true;
+    }
+    function fillInput(text) { setInputText(text); }
+
+    // ---------- 消息译文追加（不动原节点） ----------
+    function alreadyTranslated(el) {
+        let cur = el, depth = 0;
+        while (cur && depth < 4) {
+            if (cur.querySelector && cur.querySelector(".wa-trans-result")) return true;
+            cur = cur.parentElement;
+            depth++;
+        }
+        return false;
+    }
+    // 自己发出的消息（右侧气泡），不再反向译回中文
+    function isOutgoing(el) {
+        let cur = el, depth = 0;
+        while (cur && depth < 6) {
+            const cls = cur.className && String(cur.className);
+            if (cls && /message-out|messageOut|outgoing/i.test(cls)) return true;
+            cur = cur.parentElement;
+            depth++;
+        }
+        return false;
+    }
+    function appendTranslationEl(msgEl, transText, isError, usage) {
+        if (msgEl.querySelector(".wa-trans-result")) return;
+        const wrap = document.createElement("div");
+        wrap.className = "wa-trans-result";
+        const color = isError ? '#d93025' : '#666';
+        const barColor = isError ? '#d93025' : '#4285f4';
+        let suffix = "";
+        if (!isError && usage && usage.total_tokens) {
+            suffix = ` · 🔋${usage.total_tokens} tokens`;
+        }
+        wrap.style.cssText = `font-size:12px;padding:2px 6px;border-left:3px solid ${barColor};margin-top:4px;color:${color};`;
+        wrap.innerText = `译：${transText}${suffix}`;
+        msgEl.appendChild(wrap);
+    }
+
+    const seenMsg = new WeakSet();
+    // 待回译：自己刚发出的外文消息，匹配上后在其下方附中文原文
+    const pendingSent = []; // { zh, target }
+    function observeMessages() {
+        const obs = new MutationObserver(async () => {
+            if (!getApiKey()) return;
+            const items = document.querySelectorAll("[data-testid='selectable-text']");
+            for (const el of items) {
+                if (seenMsg.has(el)) continue;
+                if (alreadyTranslated(el)) continue;
+                seenMsg.add(el);
+                const raw = el.innerText.trim();
+                if (!raw) continue;
+                if (isOutgoing(el)) {
+                    // 自己发出的消息：匹配待回译条目，附中文原文，不反向翻译
+                    for (let i = pendingSent.length - 1; i >= 0; i--) {
+                        const p = pendingSent[i];
+                        if (raw === p.target || raw.startsWith(p.target) || p.target.startsWith(raw)) {
+                            appendTranslationEl(el, p.zh, false, null);
+                            pendingSent.splice(i, 1);
+                            break;
+                        }
+                    }
+                    continue;
+                }
+                if (hasChinese(raw)) continue; // 本身已是中文，不再翻译
+                try {
+                    const r = await translateCached(raw, "zh");
+                    appendTranslationEl(el, r.text, false, r.usage);
+                } catch (err) {
+                    console.error("接收翻译失败", err);
+                    appendTranslationEl(el, "失败：" + errMsg(err), true);
+                }
+            }
+        });
+        const msgBox = document.querySelector("#main, [data-testid='message-list']");
+        obs.observe(msgBox || document.body, { childList: true, subtree: true });
+    }
+
+    // ---------- 拦截发送：译后在输入框上方预览，回车确认发送 ----------
+    let suppressEnter = false;
+    let sending = false;
+    let pendingPreview = null; // { zh, target, lang }
+
+    function submitMessage(input) {
+        suppressEnter = true;
+        const btn = document.querySelector("button[data-testid='compose-btn-send'], [data-testid='send'], [data-icon='send'], button[aria-label*='Send'], button[aria-label*='发送']");
+        if (btn) { btn.click(); return; }
+        const target = input || getInputBox();
+        if (target) {
+            const enter = new KeyboardEvent("keydown", { key: "Enter", bubbles: true });
+            target.dispatchEvent(enter);
+        }
+    }
+
+    function getComposeArea() {
+        const inp = getInputBox();
+        if (inp) {
+            return inp.closest("footer") || inp.closest("[role='form']") || inp.parentElement;
+        }
+        return document.querySelector("footer") || document.querySelector("[role='form']");
+    }
+
+    function mountPreviewBar(bar) {
+        const inp = getInputBox();
+        const area = inp
+            ? (inp.closest("footer") || inp.parentElement)
+            : document.querySelector("footer");
+        if (area && area.parentNode) area.insertBefore(bar, area.firstChild);
+        else document.body.appendChild(bar);
+    }
+
+    function ensurePreviewBar() {
+        let bar = document.getElementById("wa-preview-bar");
+        if (bar) {
+            // WA 重绘后检查是否仍在输入区 footer 内，否则重新贴到输入框上方
+            const inp = getInputBox();
+            const area = inp ? (inp.closest("footer") || inp.parentElement) : document.querySelector("footer");
+            if (area && bar.parentNode !== area) mountPreviewBar(bar);
+            return bar;
+        }
+        bar = document.createElement("div");
+        bar.id = "wa-preview-bar";
+        bar.style.cssText = "display:none;width:100%;flex-basis:100%;box-sizing:border-box;margin:0 12px 6px;padding:8px 12px;background:#f0f6ff;border:1px solid #cfe0ff;border-left:3px solid #1a73e8;border-radius:8px;font-size:13px;";
+        bar.innerHTML =
+            '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">' +
+              '<span style="color:#888;font-size:12px;">译文预览（回车发送 · Esc 取消）</span>' +
+              '<span style="display:flex;gap:8px;align-items:center;">' +
+                '<button id="wa-preview-copy" title="复制译文" style="border:1px solid #cfe0ff;background:#fff;color:#1a73e8;border-radius:6px;padding:2px 8px;cursor:pointer;font-size:12px;">📋 复制译文</button>' +
+                '<button id="wa-preview-cancel" title="取消" style="border:none;background:none;color:#888;cursor:pointer;font-size:13px;">✕</button>' +
+              '</span>' +
+            '</div>' +
+            '<div id="wa-preview-text" style="font-size:14px;color:#111;white-space:pre-wrap;word-break:break-word;"></div>' +
+            '<div id="wa-preview-meta" style="color:#888;font-size:11px;margin-top:4px;"></div>';
+        mountPreviewBar(bar);
+        bar.querySelector("#wa-preview-cancel").onclick = cancelPreview;
+        bar.querySelector("#wa-preview-copy").onclick = () => {
+            if (pendingPreview) copyText(pendingPreview.target);
+        };
+        return bar;
+    }
+
+    function showPreview(zh, target, lang, usage) {
+        const bar = ensurePreviewBar();
+        bar.querySelector("#wa-preview-text").textContent = target;
+        const meta = (usage && usage.total_tokens ? "🔋" + usage.total_tokens + " tokens · " : "") + (LANG_MAP[lang] || lang);
+        bar.querySelector("#wa-preview-meta").textContent = meta;
+        bar.style.display = "block";
+        pendingPreview = { zh, target, lang };
+    }
+
+    function cancelPreview() {
+        pendingPreview = null;
+        const bar = document.getElementById("wa-preview-bar");
+        if (bar) bar.style.display = "none";
+    }
+
+    function doSend(input) {
+        const p = pendingPreview;
+        if (!p) return;
+        const finalText = p.target.trim();
+        if (!finalText) { showToast("译文为空，未发送", true); return; }
+        cancelPreview();
+        setInputText(finalText);
+        const cur = readInput(getInputBox());
+        if (normText(cur) !== normText(finalText)) {
+            const inp = getInputBox();
+            console.warn("[WA翻译] 回填校验失败，输入框当前:", JSON.stringify(cur), "目标:", JSON.stringify(finalText));
+            console.warn("[WA翻译] 输入框诊断:", JSON.stringify(debugEditable()));
+            if (inp) console.warn("[WA翻译] 输入框 outerHTML:", inp.outerHTML.slice(0, 400));
+            const diag = inp
+                ? `[testid=${inp.getAttribute("data-testid")} role=${inp.getAttribute("role")}]`
+                : "[未找到输入框]";
+            showToast("回填失败" + diag + "；请手动把译文贴进输入框再发", true);
+            return;
+        }
+        pendingSent.push({ zh: p.zh, target: finalText });
+        if (pendingSent.length > 10) pendingSent.shift();
+        setTimeout(() => submitMessage(input), 200);
+    }
+
+    function triggerSendFlow(ev) {
+        const input = getInputBox();
+        if (!input) { console.warn("[WA翻译] 未找到输入框", debugEditable()); return; }
+
+        // 已有预览：本次回车用于确认发送译文
+        if (pendingPreview) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            doSend(input);
+            return;
+        }
+
+        const originalText = (input.innerText || input.textContent || "").trim();
+        if (!originalText) return;
+        if (!getTransEnabled()) { console.debug("[WA翻译] 总开关=关闭，放行原文"); return; }
+        const setting = getChatSetting(getCurrentChatId());
+        if (setting.sendTo === "off") { console.debug("[WA翻译] 本好友翻译=关闭，放行原文"); return; }
+        if (sending) { ev.preventDefault(); ev.stopPropagation(); return; } // 翻译中，避免重复回车把原文发出
+
+        ev.preventDefault();
+        ev.stopPropagation();
+        sending = true;
+        (async () => {
+            try {
+                const r = await translateCached(originalText, setting.sendTo);
+                showPreview(originalText, r.text, setting.sendTo, r.usage);
+            } catch (e) {
+                console.error("发送翻译失败", e);
+                showToast("翻译失败：" + errMsg(e), true);
+            } finally {
+                sending = false;
+            }
+        })();
+    }
+
+    function hookSend() {
+        document.addEventListener("keydown", (ev) => {
+            if (ev.key === "Escape") { cancelPreview(); return; }
+            if (ev.key !== "Enter" || ev.shiftKey) return;
+            if (suppressEnter) { suppressEnter = false; return; } // 合成事件放行
+            triggerSendFlow(ev);
+        }, true);
+
+        // 同时拦截绿色发送按钮点击
+        document.addEventListener("click", (ev) => {
+            const t = ev.target;
+            if (!t || !t.closest) return;
+            if (t.closest("button[data-testid='compose-btn-send'], [data-testid='send'], button[aria-label*='Send'], button[aria-label*='发送'], [data-icon='send']")) {
+                triggerSendFlow(ev);
+            }
+        }, true);
+    }
+
+    // ---------- 常驻嵌入面板（右侧独立列，左缘可拖拽调宽） ----------
+    function buildPanel() {
+        if (document.getElementById("wa-panel-popup")) return;
+
+        let panelW = parseInt(GM_getValue("wa_panel_width", "252"), 10) || 252;
+        panelW = Math.min(420, Math.max(200, panelW));
+        document.documentElement.style.setProperty("--wa-panel-w", panelW + "px");
+
+        const popup = document.createElement("div");
+        popup.id = "wa-panel-popup";
+        popup.style.cssText = `position:fixed;right:0;top:0;bottom:0;width:${panelW}px;height:auto;background:#fff;border-left:1px solid #e0e0e0;z-index:999998;overflow-y:auto;font-size:13px;display:block;`;
+        popup.innerHTML = `
+            <div id="wa-panel-grip" title="拖拽调整宽度"></div>
+            <div style="display:flex;justify-content:space-between;align-items:center;padding:12px 12px 6px;">
+                <span style="font-weight:bold;font-size:14px;">WA 翻译面板</span>
+            </div>
+
+            <div style="padding:8px 12px;border-top:1px solid #f0f0f0;display:flex;align-items:center;justify-content:space-between;">
+                <span style="font-size:13px;">启用发送翻译（总开关）</span>
+                <input id="wa-trans-enabled" type="checkbox" />
+            </div>
+
+            <div style="padding:8px 12px;border-top:1px solid #f0f0f0;">
+                <div style="color:#888;font-size:12px;margin-bottom:6px;">发送语言（当前好友，独立保存）</div>
+                <select id="wa-trans-select" style="width:100%;padding:5px;"></select>
+            </div>
+
+            <div style="padding:8px 12px;border-top:1px solid #f0f0f0;">
+                <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;">
+                    <span style="color:#888;font-size:12px;">代理（host:port）</span>
+                    <label style="font-size:12px;display:flex;align-items:center;gap:4px;"><input id="wa-proxy-enabled" type="checkbox" /> 启用</label>
+                </div>
+                <input id="wa-proxy-input" type="text" placeholder="如 127.0.0.1:7897" style="width:100%;padding:5px;box-sizing:border-box;" />
+            </div>
+
+            <div style="padding:8px 12px;border-top:1px solid #f0f0f0;">
+                <div style="color:#888;font-size:12px;margin-bottom:6px;">API Key</div>
+                <button id="wa-set-key-btn" style="width:100%;padding:5px;">修改 API Key</button>
+            </div>
+
+            <div style="padding:8px 12px;border-top:1px solid #f0f0f0;">
+                <div style="color:#888;font-size:12px;margin-bottom:6px;">检测版本</div>
+                <div style="display:flex;gap:8px;align-items:center;">
+                    <span>本地 v${VERSION}</span>
+                    <span id="wa-ver-remote" style="margin-left:auto;color:#1a73e8;cursor:pointer;text-decoration:underline;font-size:12px;" title="点击检查更新">远程检测中…</span>
+                </div>
+            </div>
+
+            <div style="padding:8px 12px 12px;border-top:1px solid #f0f0f0;">
+                <div style="color:#888;font-size:12px;margin-bottom:6px;">快速回复（点击填入，铅笔可改）</div>
+                <div id="wa-quick-list"></div>
+            </div>
+        `;
+
+        document.body.appendChild(popup);
+
+        // 左缘拖拽调整面板宽度
+        const grip = popup.querySelector("#wa-panel-grip");
+        grip.addEventListener("mousedown", (e) => {
+            e.preventDefault();
+            const startX = e.clientX, startW = panelW;
+            const onMove = (ev) => {
+                let w = startW + (startX - ev.clientX);
+                w = Math.min(420, Math.max(200, w));
+                panelW = w;
+                popup.style.width = w + "px";
+                document.documentElement.style.setProperty("--wa-panel-w", w + "px");
+            };
+            const onUp = () => {
+                document.removeEventListener("mousemove", onMove);
+                document.removeEventListener("mouseup", onUp);
+                GM_setValue("wa_panel_width", panelW);
+            };
+            document.addEventListener("mousemove", onMove);
+            document.addEventListener("mouseup", onUp);
+        });
+
+        // 语言下拉
+        const sel = popup.querySelector("#wa-trans-select");
+        Object.entries(LANG_MAP).forEach(([val, name]) => {
+            const opt = document.createElement("option");
+            opt.value = val;
+            opt.innerText = name;
+            sel.appendChild(opt);
+        });
+        function refreshSel() { sel.value = getChatSetting(getCurrentChatId()).sendTo; }
+        sel.onchange = () => setChatSetting(getCurrentChatId(), sel.value);
+        document.getElementById("wa-ver-remote").onclick = checkVersion;
+        popup.querySelector("#wa-set-key-btn").onclick = () => promptKey();
+
+        // 总开关
+        const transEnabled = popup.querySelector("#wa-trans-enabled");
+        transEnabled.checked = getTransEnabled();
+        transEnabled.onchange = () => setTransEnabled(transEnabled.checked);
+
+        // 代理输入 + 启用开关
+        const proxyInput = popup.querySelector("#wa-proxy-input");
+        proxyInput.value = getProxyStr();
+        proxyInput.onchange = () => saveProxyStr(proxyInput.value);
+        const proxyEnabled = popup.querySelector("#wa-proxy-enabled");
+        proxyEnabled.checked = getProxyEnabled();
+        proxyEnabled.onchange = () => setProxyEnabled(proxyEnabled.checked);
+
+        // 快速回复列表
+        renderQuickList(popup.querySelector("#wa-quick-list"));
+
+        // 切换聊天时刷新语言下拉
+        const headerObs = new MutationObserver(() => refreshSel());
+        headerObs.observe(document.body, { childList: true, subtree: true });
+        refreshSel();
+    }
+
+    function renderQuickList(container) {
+        container.innerHTML = "";
+        container.style.display = "flex";
+        container.style.flexDirection = "column";
+        container.style.gap = "8px";
+        const list = getQuickReplies();
+        list.forEach((text, idx) => {
+            const row = document.createElement("div");
+            row.style.cssText = 'display:flex;gap:6px;align-items:flex-start;margin-bottom:6px;';
+
+            const btn = document.createElement("button");
+            btn.textContent = text.length > 42 ? text.slice(0, 42) + "…" : text;
+            btn.title = text;
+            btn.style.cssText = 'flex:1;text-align:left;padding:6px 8px;border:1px solid #ddd;border-radius:6px;background:#f7f7f7;cursor:pointer;line-height:1.3;';
+            btn.onclick = () => fillInput(text);
+
+            const edit = document.createElement("button");
+            edit.textContent = "✎";
+            edit.title = "编辑这条话术";
+            edit.style.cssText = 'flex:none;padding:6px 8px;border:1px solid #ddd;border-radius:6px;background:#fff;cursor:pointer;';
+            edit.onclick = () => {
+                const next = prompt("编辑快速回复话术：", text);
+                if (next === null) return;
+                const arr = getQuickReplies();
+                arr[idx] = next.trim();
+                saveQuickReplies(arr);
+                renderQuickList(container);
+            };
+
+            row.appendChild(btn);
+            row.appendChild(edit);
+            container.appendChild(row);
+        });
+
+        const addBtn = document.createElement("button");
+        addBtn.textContent = "+ 新增话术";
+        addBtn.style.cssText = 'width:100%;padding:5px;margin-top:2px;border:1px dashed #ccc;border-radius:6px;background:#fff;cursor:pointer;';
+        addBtn.onclick = () => {
+            const next = prompt("输入新话术：", "");
+            if (next === null || !next.trim()) return;
+            const arr = getQuickReplies();
+            arr.push(next.trim());
+            saveQuickReplies(arr);
+            renderQuickList(container);
+        };
+        container.appendChild(addBtn);
+    }
+
+    // ---------- 启动 ----------
+    function injectLayoutCSS() {
+        if (document.getElementById("wa-layout-css")) return;
+        const st = document.createElement("style");
+        st.id = "wa-layout-css";
+        st.textContent = `
+            :root { --wa-panel-w: 252px; --wa-pane-w: 260px; }
+            #main { margin-right: var(--wa-panel-w) !important; }
+            #pane-side { width: var(--wa-pane-w) !important; min-width: 180px !important; max-width: 420px !important; flex: 0 0 var(--wa-pane-w) !important; position: relative !important; }
+            #wa-panel-popup { right: 0 !important; left: auto !important; }
+            #wa-panel-grip { position: absolute; left: -3px; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 10; }
+            #wa-panel-grip:hover, #wa-panel-grip:active { background: #1a73e8; }
+            #wa-pane-grip { position: absolute; right: -3px; top: 0; bottom: 0; width: 6px; cursor: col-resize; z-index: 10; }
+            #wa-pane-grip:hover, #wa-pane-grip:active { background: #1a73e8; }
+        `;
+        document.documentElement.appendChild(st);
+    }
+
+    // 左侧好友栏右缘拖拽调宽
+    function buildPaneGrip() {
+        const pane = document.querySelector("#pane-side");
+        if (!pane || document.getElementById("wa-pane-grip")) return;
+        let paneW = parseInt(GM_getValue("wa_pane_width", "260"), 10) || 260;
+        paneW = Math.min(420, Math.max(180, paneW));
+        document.documentElement.style.setProperty("--wa-pane-w", paneW + "px");
+
+        const grip = document.createElement("div");
+        grip.id = "wa-pane-grip";
+        pane.appendChild(grip);
+        grip.addEventListener("mousedown", (e) => {
+            e.preventDefault();
+            const startX = e.clientX, startW = paneW;
+            const onMove = (ev) => {
+                let w = startW + (ev.clientX - startX);
+                w = Math.min(420, Math.max(180, w));
+                paneW = w;
+                document.documentElement.style.setProperty("--wa-pane-w", w + "px");
+            };
+            const onUp = () => {
+                document.removeEventListener("mousemove", onMove);
+                document.removeEventListener("mouseup", onUp);
+                GM_setValue("wa_pane_width", paneW);
+            };
+            document.addEventListener("mousemove", onMove);
+            document.addEventListener("mouseup", onUp);
+        });
+    }
+
+    function boot() {
+        injectLayoutCSS();
+        if (!getApiKey()) promptKey();
+        buildPanel();
+        buildPaneGrip();
+        checkVersion();
+        showUpgradeToastIfNeeded();
+        hookSend();
+        observeMessages();
+        console.log("✅ WA 双向翻译面板 v" + VERSION + " 加载完毕");
+    }
+
+    // 防止 WA 重绘把常驻面板抹掉
+    const keepAlive = new MutationObserver(() => {
+        if (!document.getElementById("wa-panel-popup")) buildPanel();
+        buildPaneGrip();
+    });
+
+    setTimeout(() => {
+        boot();
+        keepAlive.observe(document.body, { childList: true, subtree: true });
+    }, 2500);
+})();
