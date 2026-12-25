@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WA 双向翻译｜工具栏按钮弹层｜Key本地保存｜版本自检
 // @namespace    http://tampermonkey.net/
-// @version      4.4.3
+// @version      4.4.4
 // @description  WhatsApp Web 左侧工具栏按钮弹出面板：翻译设置、代理端口、可编辑快速回复、版本信息、token 消耗；收到消息译中文，发送前译目标语言
 // @author       You
 // @match        https://web.whatsapp.com/*
@@ -17,7 +17,7 @@
 (function() {
     'use strict';
 
-    const VERSION = "4.4.3";
+    const VERSION = "4.4.4";
     const REMOTE_JS_URL = "https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/wa-translate.user.js";
     const MODEL_ID = "doubao-seed-2-2-turbo-261215";
     const API_URL = "https://ark.cn-beijing.volces.com/api/v3/chat/completions";
@@ -298,14 +298,16 @@
         return { variants, usage: r.usage || {} };
     }
 
-    // 发送前取候选：优先锁定偏好 → 本地缓存 → AI 生成候选；命中本地缓存不耗额度
-    async function translateWithVariants(zh, lang) {
+    // 发送前取候选：优先锁定偏好 → 本地缓存 → AI 生成候选；force=true 跳过缓存重新生成
+    async function translateWithVariants(zh, lang, force) {
         const lock = getLockedPhrase(lang, zh);
         if (lock && lock.text) {
             return { options: [{ text: lock.text, note: lock.note || "" }], usage: null, cached: true, locked: true };
         }
-        const cached = getCached(lang, zh);
-        if (cached) return { options: [{ text: cached.text, note: cached.literal }], usage: null, cached: true };
+        if (!force) {
+            const cached = getCached(lang, zh);
+            if (cached) return { options: [{ text: cached.text, note: cached.literal }], usage: null, cached: true };
+        }
         const { variants, usage } = await fetchVariants(zh, lang);
         if (variants.length) setCached(lang, zh, variants[0].text, variants[0].note);
         return { options: variants.length ? variants : [{ text: zh, note: "" }], usage, cached: false };
@@ -588,6 +590,7 @@
             '<div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">' +
               '<span style="color:#888;font-size:12px;">译文预览（点选说法 · 回车发送 · Esc 取消）</span>' +
               '<span style="display:flex;gap:6px;align-items:center;">' +
+                '<button id="wa-preview-refresh" title="让 AI 重新翻译一次" style="border:1px solid #cfe0ff;background:#fff;color:#1a73e8;border-radius:6px;padding:2px 8px;cursor:pointer;font-size:12px;">🔄 换说法</button>' +
                 '<button id="wa-preview-copy" title="复制译文" style="border:1px solid #cfe0ff;background:#fff;color:#1a73e8;border-radius:6px;padding:2px 8px;cursor:pointer;font-size:12px;">📋 复制</button>' +
                 '<button id="wa-preview-send" title="发送" style="border:1px solid #1a73e8;background:#1a73e8;color:#fff;border-radius:6px;padding:2px 8px;cursor:pointer;font-size:12px;">✈ 发送</button>' +
                 '<button id="wa-preview-cancel" title="取消" style="border:none;background:none;color:#888;cursor:pointer;font-size:13px;">✕</button>' +
@@ -601,7 +604,26 @@
             if (pendingPreview) copyText(pendingPreview.target);
         };
         bar.querySelector("#wa-preview-send").onclick = () => doSend(getInputBox());
+        bar.querySelector("#wa-preview-refresh").onclick = refreshPreview;
         return bar;
+    }
+
+    let refreshing = false;
+    async function refreshPreview() {
+        const p = pendingPreview;
+        if (!p || refreshing) return;
+        const btn = document.getElementById("wa-preview-refresh");
+        refreshing = true;
+        if (btn) btn.disabled = true;
+        try {
+            const r = await translateWithVariants(p.zh, p.lang, true);
+            showPreview(p.zh, r.options, p.lang, r.usage);
+        } catch (e) {
+            showToast("重新翻译失败：" + errMsg(e), true);
+        } finally {
+            refreshing = false;
+            if (btn) btn.disabled = false;
+        }
     }
 
     function renderPreviewOptions() {
