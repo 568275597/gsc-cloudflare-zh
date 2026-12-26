@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         后台英文菜单中文化（GSC + Cloudflare）
 // @namespace    https://github.com/568275597/gsc-cloudflare-zh
-// @version      4.0.1
+// @version      4.0.2
 // @description  GSC + Cloudflare 后台中文化；英文直接替换为中文；默认关闭；点开扫描；备份原文关闭还原不刷新；长按可拖动开关；远程词表自动拉取
 // @author       568275597
 // @match        *://search.google.com/*
@@ -651,7 +651,7 @@
       onerror() { cb && cb(); }
     });
   }
-  const SCRIPT_VERSION = '4.0.1';
+  const SCRIPT_VERSION = '4.0.2';
   const DOWNLOAD_URL = 'https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/dayu-gsc-cf-translate.user.js';
   let updateTip = null;
 
@@ -729,10 +729,25 @@
     textBackup.clear();
   }
 
+  function isIconEl(el) {
+    // 图标通常对辅助技术隐藏
+    if (el.closest('[aria-hidden="true"]')) return true;
+    const cls = (el.getAttribute('class') || '').toLowerCase();
+    if (/material-icons|material-symbols|mat-icon|iconfont|glyph|svg-icon|(^|[\s_-])icon([\s_-]|$)|(^|[\s_-])ic-|(^|[\s_-])ic$/.test(cls)) return true;
+    // 容器内没有可见直接文字、唯一内容是 SVG：视为图标，跳过
+    let hasText = false;
+    for (const n of el.childNodes) {
+      if (n.nodeType === 3 && n.data.trim()) { hasText = true; break; }
+      if (n.nodeType === 1 && n.tagName !== 'SVG') return false;
+    }
+    return !hasText;
+  }
+
   function processContainer(el) {
     if (SKIP_TAGS.includes(el.tagName)) return;
     if (el.closest('svg')) return;
     if (el.closest('[contenteditable]')) return;
+    if (isIconEl(el)) return;
     const zh = lookup(el.textContent);
     if (zh !== null) replaceContainer(el, zh);
   }
