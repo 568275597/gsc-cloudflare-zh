@@ -628,5 +628,22 @@
   "Indexing request rejected": "索引请求被拒绝",
   "During live testing, indexing issues were detected with the URL": "实时测试中检测到该网址存在索引问题",
   "Dismiss": "忽略",
-  "View live test": "查看实时测试"
+  "View live test": "查看实时测试",
+  "Discovery": "发现",
+  "Referring page": "引用页面",
+  "None detected": "未检测到",
+  "Last crawl": "上次爬取",
+  "Crawled as": "爬取为",
+  "Crawl allowed?": "允许爬取吗？",
+  "Page fetch": "页面抓取",
+  "Indexing allowed?": "允许索引？",
+  "User-declared canonical": "用户声明的规范 URL",
+  "Google-selected canonical": "Google 选择的规范 URL",
+  "LEARN MORE": "了解更多",
+  "No referring sitemaps detected": "未检测到引用站点地图",
+  "URL might be known from other sources that are currently not reported": "该 URL 可能来自其他尚未报告的来源",
+  "URL is not on Google": "该 URL 不在 Google 上",
+  "This page is not indexed. Pages that aren't indexed can't be served on Google. See the details below to learn why it wasn't indexed.": "此页面未被索引。未被索引的页面无法在 Google 上提供服务。请查看下方详情了解原因。",
+  "Page is not indexed: URL is unknown to Google": "页面未被索引：该网址对谷歌而言未知",
+  "Only indexed URLs can have enhancements": "只有被索引的 URL 才能获得增强功能"
 }
