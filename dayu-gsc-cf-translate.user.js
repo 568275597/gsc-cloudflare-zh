@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         后台英文菜单中文化（GSC + Cloudflare）
 // @namespace    https://github.com/568275597/gsc-cloudflare-zh
-// @version      3.5
-// @description  GSC + Cloudflare 后台中文化；默认关闭；点开扫描；够宽同行不够整块换行；长按可拖动开关；远程词表自动拉取
+// @version      4.0.0
+// @description  GSC + Cloudflare 后台中文化；英文直接替换为中文；默认关闭；点开扫描；备份原文关闭还原不刷新；长按可拖动开关；远程词表自动拉取
 // @author       568275597
 // @match        *://search.google.com/*
 // @match        *://*.google.com/search-console/*
@@ -26,7 +26,7 @@
   "Indexing": "索引",
   "Pages": "网页",
   "Sitemaps": "站点地图",
-  "Removals": "撤除",
+  "Removals": "移除",
   "Experience": "体验",
   "Core Web Vitals": "核心网页指标",
   "HTTPS": "HTTPS",
@@ -651,7 +651,7 @@
       onerror() { cb && cb(); }
     });
   }
-  const SCRIPT_VERSION = '3.5';
+  const SCRIPT_VERSION = '4.0.0';
   const DOWNLOAD_URL = 'https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/dayu-gsc-cf-translate.user.js';
   let updateTip = null;
 
@@ -688,7 +688,8 @@
     document.body.appendChild(t);
     setTimeout(() => t.remove(), 2500);
   }
-  const ZH_CLASS = 'gsc-zh-tag';
+  // 翻译前备份被改动的文本节点原文，关闭时写回，不刷新还原
+  const textBackup = new Map(); // TextNode -> 原始 data
   let enabled = false;
   let scanning = false;
   let timer = null;
@@ -707,49 +708,41 @@
     return null;
   }
 
-  function addZhTag(container, zh) {
-    if (!container) return;
-    if (container.querySelector(':scope > .' + ZH_CLASS)) return;
-    const tag = document.createElement('span');
-    tag.className = ZH_CLASS;
-    tag.textContent = '(' + zh + ')';
-    tag.style.cssText =
-      'display:inline;color:#111;font-size:.82em;font-weight:normal;' +
-      'margin-left:3px;line-height:1.35;white-space:nowrap;word-break:keep-all;';
-    if (container.style.whiteSpace !== 'nowrap') {
-      container.style.whiteSpace = 'normal';
-    }
-    container.appendChild(tag);
+  function collectTextNodes(el) {
+    const out = [];
+    const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let t;
+    while ((t = w.nextNode())) out.push(t);
+    return out;
   }
 
-  function removeZhTags() {
-    document.querySelectorAll('.' + ZH_CLASS).forEach(el => el.remove());
+  function replaceContainer(el, zh) {
+    const nodes = collectTextNodes(el);
+    if (!nodes.length) return;
+    nodes.forEach(n => { if (!textBackup.has(n)) textBackup.set(n, n.data); });
+    nodes[0].data = zh;
+    for (let i = 1; i < nodes.length; i++) nodes[i].data = '';
+  }
+
+  function restore() {
+    textBackup.forEach((orig, n) => { try { n.data = orig; } catch (e) {} });
+    textBackup.clear();
   }
 
   function processContainer(el) {
     if (SKIP_TAGS.includes(el.tagName)) return;
     if (el.closest('svg')) return;
+    if (el.closest('[contenteditable]')) return;
     const zh = lookup(el.textContent);
-    if (zh !== null) addZhTag(el, zh);
+    if (zh !== null) replaceContainer(el, zh);
   }
 
   function scan() {
     if (scanning) return;
     scanning = true;
 
-    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
-    let n;
-    while ((n = walker.nextNode())) {
-      const el = n.parentElement;
-      if (!el) continue;
-      if (SKIP_TAGS.includes(el.tagName)) continue;
-      if (el.closest('svg')) continue;
-      const zh = lookup(n.textContent);
-      if (zh !== null) addZhTag(el, zh);
-    }
-
-    const descSel = 'p, div, span, li, td, th, label, h1, h2, h3, h4';
-    document.querySelectorAll(descSel).forEach(processContainer);
+    const sel = 'a, li, button, span, p, div, td, th, label, h1, h2, h3, h4';
+    document.querySelectorAll(sel).forEach(processContainer);
 
     scanning = false;
   }
@@ -802,7 +795,7 @@
       } else {
         btn.textContent = '译: 关';
         btn.style.background = '#888';
-        removeZhTags();
+        restore(); // 写回备份原文，不刷新页面还原
       }
     };
     updateTip = document.createElement('div');
