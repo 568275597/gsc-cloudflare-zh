@@ -612,5 +612,17 @@
   "You're a verified owner": "您是已验证的所有者",
   "Property added to your account": "属性已添加到账户",
   "Included": "包含",
-  "New option": "新选项"
+  "New option": "新选项",
+  "Conversion count": "转化次数",
+  "Full conversion rate": "完整转化率",
+  "Token reduction": "令牌减少",
+  "Partial conversions": "部分转化",
+  "Unfinished / Failed": "未完成 / 失败",
+  "Conversions over time": "随时间变化的转化次数",
+  "All hostnames": "所有主机名",
+  "Playground": "实验区",
+  "Last 24 hours": "过去 24 小时",
+  "Requires Pro plan": "需要 Pro 计划",
+  "Upgrade plan": "升级计划",
+  "Upgrade this section": "升级此区域"
 }
