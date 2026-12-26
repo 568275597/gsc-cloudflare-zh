@@ -645,5 +645,17 @@
   "URL is not on Google": "该 URL 不在 Google 上",
   "This page is not indexed. Pages that aren't indexed can't be served on Google. See the details below to learn why it wasn't indexed.": "此页面未被索引。未被索引的页面无法在 Google 上提供服务。请查看下方详情了解原因。",
   "Page is not indexed: URL is unknown to Google": "页面未被索引：该网址对谷歌而言未知",
-  "Only indexed URLs can have enhancements": "只有被索引的 URL 才能获得增强功能"
+  "Only indexed URLs can have enhancements": "只有被索引的 URL 才能获得增强功能",
+  "URL is not available to Google": "该 URL 无法被 Google 索引",
+  "This page cannot be indexed. Pages that aren't indexed can't be served on Google. See the details below to learn why it can't be indexed": "此页面无法被索引。未被索引的页面无法在 Google 上提供服务。请参阅下方详情以了解为何无法被索引",
+  "VIEW TESTED PAGE": "查看测试页面",
+  "Page availability": "页面可用性",
+  "Page cannot be indexed: Not found (404)": "页面无法索引：未找到 (404)",
+  "URL will be indexed if certain conditions are met": "只有满足某些条件时，URL 才会被索引",
+  "Not checked in live tests": "未在实时测试中检查",
+  "Time": "时间",
+  "Google Inspection Tool smartphone": "Google 检查工具智能手机",
+  "Yes": "是",
+  "Failed: Not found (404)": "失败：未找到 (404)",
+  "Only determined after indexing": "仅在索引后确定"
 }
