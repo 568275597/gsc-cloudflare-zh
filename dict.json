@@ -661,5 +661,7 @@
   "Select a property type": "选择资源类型",
   "Add a website": "添加网站",
   "New": "新建",
-  "Add": "添加"
+  "Add": "添加",
+  "Sitemap submitted successfully": "站点地图提交成功",
+  "Google will periodically process it and look for changes. You will be notified if anything goes wrong with it in the future.": "Google 将定期处理并查找变更。如果将来出现问题，您将收到通知。"
 }
