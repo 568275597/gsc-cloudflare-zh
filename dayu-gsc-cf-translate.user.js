@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         后台英文菜单中文化（GSC + Cloudflare）
 // @namespace    https://github.com/568275597/gsc-cloudflare-zh
-// @version      4.1.3
+// @version      4.2.0
 // @description  GSC + Cloudflare 后台中文化；英文直接替换为中文；默认关闭；点开扫描；备份原文关闭还原不刷新；长按可拖动开关；远程词表自动拉取
 // @author       568275597
 // @match        *://search.google.com/*
@@ -651,7 +651,7 @@
       onerror() { cb && cb(); }
     });
   }
-  const SCRIPT_VERSION = '4.1.3';
+  const SCRIPT_VERSION = '4.2.0';
   const DOWNLOAD_URL = 'https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/dayu-gsc-cf-translate.user.js';
   let updateTip = null;
 
@@ -688,9 +688,8 @@
     document.body.appendChild(t);
     setTimeout(() => t.remove(), 2500);
   }
-  // 追加的译文标签 class，关闭时据此移除；标记属性用于避免嵌套容器重复翻译
-  const ZH_TAG_CLASS = 'zh-zh-tag';
-  const ZH_MARK_ATTR = 'data-zh-translated';
+  // 翻译前备份被改动的文本节点原文，关闭时写回还原，不刷新页面
+  const textBackup = new Map(); // TextNode -> 原始 data
   let enabled = false;
   let scanning = false;
   let timer = null;
@@ -712,23 +711,28 @@
     return null;
   }
 
-  function attachZh(el, zh) {
-    // 本容器内已有译文标签，或祖先已翻译过：跳过，避免嵌套容器重复追加
-    if (el.querySelector('.' + ZH_TAG_CLASS)) return;
-    if (el.closest('[' + ZH_MARK_ATTR + ']')) return;
-    const tag = document.createElement('span');
-    tag.className = ZH_TAG_CLASS;
-    tag.textContent = ' ' + zh;
-    el.appendChild(tag);
-    el.setAttribute(ZH_MARK_ATTR, '1');
+  function collectTextNodes(el) {
+    const out = [];
+    const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    let t;
+    while ((t = w.nextNode())) out.push(t);
+    return out;
+  }
+
+  function replaceContainer(el, zh) {
+    const nodes = collectTextNodes(el);
+    if (!nodes.length) return;
+    nodes.forEach(n => { if (!textBackup.has(n)) textBackup.set(n, n.data); });
+    nodes[0].data = zh;
+    for (let i = 1; i < nodes.length; i++) nodes[i].data = '';
     // 给所在侧栏/导航祖先加宽，避免译文被遮
     const rail = el.closest('nav, aside, [class*="sidebar"], [class*="navigation"], [class*="Sidebar"], [class*="Navigation"]');
     if (rail) rail.classList.add('zh-widen');
   }
 
   function restore() {
-    document.querySelectorAll('.' + ZH_TAG_CLASS).forEach(n => n.remove());
-    document.querySelectorAll('[' + ZH_MARK_ATTR + ']').forEach(n => n.removeAttribute(ZH_MARK_ATTR));
+    textBackup.forEach((orig, n) => { try { n.data = orig; } catch (e) {} });
+    textBackup.clear();
   }
 
   function isIconEl(el) {
@@ -751,7 +755,7 @@
     if (el.closest('[contenteditable]')) return;
     if (isIconEl(el)) return;
     const zh = lookup(el.textContent);
-    if (zh !== null) attachZh(el, zh);
+    if (zh !== null) replaceContainer(el, zh);
   }
 
   function scan() {
@@ -773,9 +777,7 @@
   function injectCss() {
     const style = document.createElement('style');
     style.textContent =
-      '.' + ZH_TAG_CLASS + ' { color: inherit; font: inherit; white-space: nowrap; }' +
-      '.zh-widen { min-width: 300px !important; width: auto !important; }' +
-      '.zh-widen a, .zh-widen li { white-space: nowrap; }';
+      '.zh-widen { min-width: 300px !important; width: auto !important; }';
     document.head.appendChild(style);
   }
 
