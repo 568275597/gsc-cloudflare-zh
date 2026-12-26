@@ -14,7 +14,7 @@
   "Product snippets": "商品片段",
   "Security & Manual Actions": "安全与人工处置",
   "Links": "链接",
-  "Achievements": "成效",
+  "Achievements": "成就",
   "Settings": "设置",
   "Submit feedback": "提交反馈",
   "About Search Console": "关于搜索资源平台",
@@ -600,5 +600,17 @@
   "category": "类别",
   "Product": "产品",
   "Brand": "品牌",
-  "VIEW CRAWLED PAGE": "查看已抓取页面"
+  "VIEW CRAWLED PAGE": "查看已抓取页面",
+  "Manual actions": "手动操作",
+  "Security issues": "安全问题",
+  "Association": "关联",
+  "Change address": "更改地址",
+  "All files valid": "所有文件有效",
+  "Domain property": "域名属性",
+  "Add property": "添加属性",
+  "Remove property": "移除属性",
+  "You're a verified owner": "您是已验证的所有者",
+  "Property added to your account": "属性已添加到账户",
+  "Included": "包含",
+  "New option": "新选项"
 }

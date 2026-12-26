@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         后台英文菜单中文化（GSC + Cloudflare）
 // @namespace    https://github.com/568275597/gsc-cloudflare-zh
-// @version      4.0.0
+// @version      4.0.1
 // @description  GSC + Cloudflare 后台中文化；英文直接替换为中文；默认关闭；点开扫描；备份原文关闭还原不刷新；长按可拖动开关；远程词表自动拉取
 // @author       568275597
 // @match        *://search.google.com/*
@@ -34,7 +34,7 @@
   "Product snippets": "商品片段",
   "Security & Manual Actions": "安全与人工处置",
   "Links": "链接",
-  "Achievements": "成效",
+  "Achievements": "成就",
   "Settings": "设置",
   "Submit feedback": "提交反馈",
   "About Search Console": "关于搜索资源平台",
@@ -651,7 +651,7 @@
       onerror() { cb && cb(); }
     });
   }
-  const SCRIPT_VERSION = '4.0.0';
+  const SCRIPT_VERSION = '4.0.1';
   const DOWNLOAD_URL = 'https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/dayu-gsc-cf-translate.user.js';
   let updateTip = null;
 
