@@ -624,5 +624,9 @@
   "Last 24 hours": "过去 24 小时",
   "Requires Pro plan": "需要 Pro 计划",
   "Upgrade plan": "升级计划",
-  "Upgrade this section": "升级此区域"
+  "Upgrade this section": "升级此区域",
+  "Indexing request rejected": "索引请求被拒绝",
+  "During live testing, indexing issues were detected with the URL": "实时测试中检测到该网址存在索引问题",
+  "Dismiss": "忽略",
+  "View live test": "查看实时测试"
 }
