@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         后台语言助手（GSC 参数切换 + Cloudflare 语言入口）
 // @namespace    https://github.com/568275597/gsc-cloudflare-zh
-// @version      5.0.0
+// @version      5.0.1
 // @description  GSC 通过 hl=zh-CN 参数切换官方中文/原文；Cloudflare 一键跳转 Profile 语言设置并定位下拉；不再内置词典替换
 // @author       568275597
 // @match        *://search.google.com/*
@@ -18,7 +18,7 @@
 (function () {
   'use strict';
 
-  const SCRIPT_VERSION = '5.0.0';
+  const SCRIPT_VERSION = '5.0.1';
   const DOWNLOAD_URL = 'https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/dayu-gsc-cf-translate.user.js';
 
   const HOST = location.host;
@@ -132,7 +132,7 @@
   const CF_PROFILE_URL = 'https://dash.cloudflare.com/profile';
 
   function cfInit() {
-    const btn = makeButton('语言设置', '#1877f2');
+    const btn = makeButton('设置语言', '#1877f2');
     btn.onclick = () => {
       if (btn.dataset.drag === '1') return;
       location.href = CF_PROFILE_URL + '?openLang=1';
@@ -149,22 +149,24 @@
   }
 
   function locateLanguage() {
-    const LANG_TERMS = ['Language Preference', 'Language', '语言'];
     const finish = () => showToast('请在 Language 下拉中选择「简体中文」');
     let tries = 0;
     const iv = setInterval(() => {
       tries++;
-      const nodes = [...document.querySelectorAll('div, section, label, button, select, h2, h3')];
-      const el = nodes.find(n => {
-        const t = (n.textContent || '').trim();
-        return n.offsetParent !== null && LANG_TERMS.some(term => t === term || t.startsWith(term));
-      });
-      if (el) {
+      const all = [...document.querySelectorAll('div, section, label, button, select, span, p, td, th, h2, h3')];
+      const label = all.find(n => n.offsetParent !== null && (n.textContent || '').trim() === 'Language');
+      if (label) {
         clearInterval(iv);
-        el.scrollIntoView({ block: 'center' });
-        const sel = el.querySelector('select') || (el.closest('div') && el.closest('div').querySelector('select'));
-        if (sel) { sel.focus(); }
-        else { try { el.click(); } catch (e) {} }
+        // 向上找包含下拉控件的整行容器
+        let row = label;
+        for (let i = 0; i < 5 && row; i++) {
+          const ctrl = row.querySelector('select, button, [role="button"], [role="combobox"]');
+          if (ctrl) break;
+          row = row.parentElement;
+        }
+        (row || label).scrollIntoView({ block: 'center' });
+        const ctrl = row && row.querySelector('select, button, [role="button"], [role="combobox"]');
+        if (ctrl) { try { ctrl.click(); } catch (e) {} }
         finish();
       } else if (tries > 20) {
         clearInterval(iv);

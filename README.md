@@ -20,7 +20,6 @@ https://htmlpreview.github.io/?https://raw.githubusercontent.com/568275597/gsc-c
 | `dayu-gsc-cf-translate.user.js` | search.google.com / *.dash.cloudflare.com | 后台语言助手：GSC 用 `hl=zh-CN` 参数切换官方中文/原文（状态本地记忆）；Cloudflare 一键跳转 Profile 语言页并定位下拉；不做词典替换 |
 | `github-chinese.user.js` | github.com / gist / status / skills | 第三方开源（GPL-3.0，原作者 沙漠之子 maboloshi）；词库与更新走 greasyfork 源，本仓库仅备份 |
 | `gemini-translate.user.js` | gemini.google.com / designer.microsoft.com | AI中文化插件：Gemini + Microsoft Designer 菜单/按钮/提示中文化；按站点拉 `gemini-dict.json` / `designer-dict.json`；默认关闭，按钮切换 |
-| `dict.json` | — | 旧版 GSC/CF 词典，v5.0.0 起脚本已不再加载，仅存档 |
 | `gemini-dict.json` | — | Gemini 中文化远程词表 |
 | `designer-dict.json` | — | Microsoft Designer 中文化远程词表 |
 
