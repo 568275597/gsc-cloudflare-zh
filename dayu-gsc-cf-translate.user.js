@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         后台英文菜单中文化（GSC + Cloudflare）
 // @namespace    https://github.com/568275597/gsc-cloudflare-zh
-// @version      4.2.2
+// @version      4.2.3
 // @description  GSC + Cloudflare 后台中文化；英文直接替换为中文；默认关闭；点开扫描；备份原文关闭还原不刷新；长按可拖动开关；远程词表自动拉取
 // @author       568275597
 // @match        *://search.google.com/*
@@ -651,7 +651,7 @@
       onerror() { cb && cb(); }
     });
   }
-  const SCRIPT_VERSION = '4.2.2';
+  const SCRIPT_VERSION = '4.2.3';
   const DOWNLOAD_URL = 'https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/dayu-gsc-cf-translate.user.js';
   let updateTip = null;
 
@@ -700,11 +700,16 @@
   function norm(s) { return s.replace(/\s+/g, ' ').trim(); }
 
   const MONTH_CN = { Jan:'1月', Feb:'2月', Mar:'3月', Apr:'4月', May:'5月', Jun:'6月', Jul:'7月', Aug:'8月', Sep:'9月', Oct:'10月', Nov:'11月', Dec:'12月' };
+  const AGO_UNIT_CN = { minute:'分钟', minutes:'分钟', hour:'小时', hours:'小时', day:'天', days:'天', week:'周', weeks:'周' };
   // 动态日期/时间句式：固定词条匹配不上，用正则规则翻译
   const PATTERN_RULES = [
     {
       re: /^Crawled successfully on ([A-Z][a-z]{2}) (\d{1,2}), (\d{4}), (\d{1,2}:\d{2}:\d{2}) (AM|PM)$/i,
       fn: m => `于${m[3]}年${MONTH_CN[m[1]] || m[1]}${m[2]}日${m[5].toUpperCase() === 'PM' ? '下午' : '上午'}${m[4]}成功抓取`
+    },
+    {
+      re: /^Last update: ([\d.]+)\s+(minute|minutes|hour|hours|day|days|week|weeks)\s+ago$/i,
+      fn: m => `上次更新：${m[1]} ${AGO_UNIT_CN[m[2].toLowerCase()]}前`
     }
   ];
 
