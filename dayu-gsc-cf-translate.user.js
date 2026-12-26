@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         后台英文菜单中文化（GSC + Cloudflare）
 // @namespace    https://github.com/568275597/gsc-cloudflare-zh
-// @version      4.1.1
+// @version      4.1.2
 // @description  GSC + Cloudflare 后台中文化；英文直接替换为中文；默认关闭；点开扫描；备份原文关闭还原不刷新；长按可拖动开关；远程词表自动拉取
 // @author       568275597
 // @match        *://search.google.com/*
@@ -651,7 +651,7 @@
       onerror() { cb && cb(); }
     });
   }
-  const SCRIPT_VERSION = '4.1.1';
+  const SCRIPT_VERSION = '4.1.2';
   const DOWNLOAD_URL = 'https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/dayu-gsc-cf-translate.user.js';
   let updateTip = null;
 
@@ -688,8 +688,9 @@
     document.body.appendChild(t);
     setTimeout(() => t.remove(), 2500);
   }
-  // 追加的译文标签 class，关闭时据此移除
+  // 追加的译文标签 class，关闭时据此移除；标记属性用于避免嵌套容器重复翻译
   const ZH_TAG_CLASS = 'zh-zh-tag';
+  const ZH_MARK_ATTR = 'data-zh-translated';
   let enabled = false;
   let scanning = false;
   let timer = null;
@@ -709,12 +710,14 @@
   }
 
   function attachZh(el, zh) {
-    // 已有译文标签则不重复追加
+    // 本容器内已有译文标签，或祖先已翻译过：跳过，避免嵌套容器重复追加
     if (el.querySelector('.' + ZH_TAG_CLASS)) return;
+    if (el.closest('[' + ZH_MARK_ATTR + ']')) return;
     const tag = document.createElement('span');
     tag.className = ZH_TAG_CLASS;
     tag.textContent = ' ' + zh;
     el.appendChild(tag);
+    el.setAttribute(ZH_MARK_ATTR, '1');
     // 给所在侧栏/导航祖先加宽，避免译文被遮
     const rail = el.closest('nav, aside, [class*="sidebar"], [class*="navigation"], [class*="Sidebar"], [class*="Navigation"]');
     if (rail) rail.classList.add('zh-widen');
@@ -722,6 +725,7 @@
 
   function restore() {
     document.querySelectorAll('.' + ZH_TAG_CLASS).forEach(n => n.remove());
+    document.querySelectorAll('[' + ZH_MARK_ATTR + ']').forEach(n => n.removeAttribute(ZH_MARK_ATTR));
   }
 
   function isIconEl(el) {
