@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         后台英文菜单中文化（GSC + Cloudflare）
 // @namespace    https://github.com/568275597/gsc-cloudflare-zh
-// @version      4.2.0
+// @version      4.2.1
 // @description  GSC + Cloudflare 后台中文化；英文直接替换为中文；默认关闭；点开扫描；备份原文关闭还原不刷新；长按可拖动开关；远程词表自动拉取
 // @author       568275597
 // @match        *://search.google.com/*
@@ -651,7 +651,7 @@
       onerror() { cb && cb(); }
     });
   }
-  const SCRIPT_VERSION = '4.2.0';
+  const SCRIPT_VERSION = '4.2.1';
   const DOWNLOAD_URL = 'https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/dayu-gsc-cf-translate.user.js';
   let updateTip = null;
 
@@ -754,7 +754,13 @@
     if (el.closest('svg')) return;
     if (el.closest('[contenteditable]')) return;
     if (isIconEl(el)) return;
-    const zh = lookup(el.textContent);
+    const raw = norm(el.textContent);
+    let zh = lookup(raw);
+    if (zh === null) {
+      // 剥离尾部徽章词（Beta/ALPHA/EA/New/Pro）再匹配主体
+      const stripped = raw.replace(/\s*(Beta|ALPHA|EA|New|Pro)\s*$/i, '').trim();
+      if (stripped && stripped !== raw) zh = lookup(stripped);
+    }
     if (zh !== null) replaceContainer(el, zh);
   }
 
@@ -771,7 +777,8 @@
   function scheduleRescan() {
     if (!enabled) return;
     if (timer) clearTimeout(timer);
-    timer = setTimeout(() => scan(), 300);
+    // 首次防抖扫描后，再延迟补扫一次，覆盖菜单展开动画期间分批插入的子项
+    timer = setTimeout(() => { scan(); setTimeout(() => scan(), 500); }, 250);
   }
 
   function injectCss() {
@@ -848,11 +855,11 @@
       if (!enabled) return;
       let hasNew = false;
       for (const m of muts) {
-        if (m.addedNodes && m.addedNodes.length) { hasNew = true; break; }
+        if ((m.addedNodes && m.addedNodes.length) || m.type === 'attributes' || m.type === 'characterData') { hasNew = true; break; }
       }
       if (hasNew) scheduleRescan();
     });
-    mo.observe(document.body, { childList: true, subtree: true });
+    mo.observe(document.body, { childList: true, subtree: true, attributes: true, characterData: true, attributeFilter: ['class', 'style', 'hidden'] });
   }
 
   if (document.readyState === 'loading') {
