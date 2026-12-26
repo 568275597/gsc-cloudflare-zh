@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         后台英文菜单中文化（GSC + Cloudflare）
 // @namespace    https://github.com/568275597/gsc-cloudflare-zh
-// @version      4.0.2
+// @version      4.1.0
 // @description  GSC + Cloudflare 后台中文化；英文直接替换为中文；默认关闭；点开扫描；备份原文关闭还原不刷新；长按可拖动开关；远程词表自动拉取
 // @author       568275597
 // @match        *://search.google.com/*
@@ -651,7 +651,7 @@
       onerror() { cb && cb(); }
     });
   }
-  const SCRIPT_VERSION = '4.0.2';
+  const SCRIPT_VERSION = '4.1.0';
   const DOWNLOAD_URL = 'https://raw.githubusercontent.com/568275597/gsc-cloudflare-zh/main/dayu-gsc-cf-translate.user.js';
   let updateTip = null;
 
@@ -688,8 +688,8 @@
     document.body.appendChild(t);
     setTimeout(() => t.remove(), 2500);
   }
-  // 翻译前备份被改动的文本节点原文，关闭时写回，不刷新还原
-  const textBackup = new Map(); // TextNode -> 原始 data
+  // 追加的译文标签 class，关闭时据此移除
+  const ZH_TAG_CLASS = 'zh-zh-tag';
   let enabled = false;
   let scanning = false;
   let timer = null;
@@ -708,25 +708,20 @@
     return null;
   }
 
-  function collectTextNodes(el) {
-    const out = [];
-    const w = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-    let t;
-    while ((t = w.nextNode())) out.push(t);
-    return out;
-  }
-
-  function replaceContainer(el, zh) {
-    const nodes = collectTextNodes(el);
-    if (!nodes.length) return;
-    nodes.forEach(n => { if (!textBackup.has(n)) textBackup.set(n, n.data); });
-    nodes[0].data = zh;
-    for (let i = 1; i < nodes.length; i++) nodes[i].data = '';
+  function attachZh(el, zh) {
+    // 已有译文标签则不重复追加
+    if (el.querySelector('.' + ZH_TAG_CLASS)) return;
+    const tag = document.createElement('span');
+    tag.className = ZH_TAG_CLASS;
+    tag.textContent = ' ' + zh;
+    el.appendChild(tag);
+    // 给所在侧栏/导航祖先加宽，避免译文被遮
+    const rail = el.closest('nav, aside, [class*="sidebar"], [class*="navigation"], [class*="Sidebar"], [class*="Navigation"]');
+    if (rail) rail.classList.add('zh-widen');
   }
 
   function restore() {
-    textBackup.forEach((orig, n) => { try { n.data = orig; } catch (e) {} });
-    textBackup.clear();
+    document.querySelectorAll('.' + ZH_TAG_CLASS).forEach(n => n.remove());
   }
 
   function isIconEl(el) {
@@ -749,7 +744,7 @@
     if (el.closest('[contenteditable]')) return;
     if (isIconEl(el)) return;
     const zh = lookup(el.textContent);
-    if (zh !== null) replaceContainer(el, zh);
+    if (zh !== null) attachZh(el, zh);
   }
 
   function scan() {
@@ -766,6 +761,14 @@
     if (!enabled) return;
     if (timer) clearTimeout(timer);
     timer = setTimeout(() => scan(), 300);
+  }
+
+  function injectCss() {
+    const style = document.createElement('style');
+    style.textContent =
+      '.' + ZH_TAG_CLASS + ' { color: inherit; font: inherit; white-space: nowrap; }' +
+      '.zh-widen { min-width: 280px !important; width: auto !important; }';
+    document.head.appendChild(style);
   }
 
   function addToggle() {
@@ -810,7 +813,7 @@
       } else {
         btn.textContent = '译: 关';
         btn.style.background = '#888';
-        restore(); // 写回备份原文，不刷新页面还原
+        restore(); // 移除追加的译文标签，不刷新页面还原
       }
     };
     updateTip = document.createElement('div');
@@ -820,6 +823,7 @@
   }
 
   function boot() {
+    injectCss();
     try {
       const last = GM_getValue('last_ver', SCRIPT_VERSION);
       if (isNewer(SCRIPT_VERSION, last)) showToast('已更新到最新脚本 v' + SCRIPT_VERSION);
