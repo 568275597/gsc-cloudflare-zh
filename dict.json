@@ -657,5 +657,9 @@
   "Google Inspection Tool smartphone": "Google 检查工具智能手机",
   "Yes": "是",
   "Failed: Not found (404)": "失败：未找到 (404)",
-  "Only determined after indexing": "仅在索引后确定"
+  "Only determined after indexing": "仅在索引后确定",
+  "Select a property type": "选择资源类型",
+  "Add a website": "添加网站",
+  "New": "新建",
+  "Add": "添加"
 }
