@@ -21,7 +21,7 @@ https://htmlpreview.github.io/?https://raw.githubusercontent.com/568275597/gsc-c
 | 文件 | 适用站点 | 说明 |
 |---|---|---|
 | `wa-translate.user.js` | web.whatsapp.com | WA 双向翻译：收消息译中文，发送前译外文；面板配语言/代理/锁定说法；Key 本地保存 |
-| `maplerelay-text-tool.user.js` | maplerelay.com | 枫叶后台：解除 disable-devtool 反调试（F12/右键可用）；常用金额一键套用（83.60→138.00 / -¥4.40→0.00，每条带备注）；也可输数字列出所有出现位置逐条改；数字边界匹配；规则存本地 |
+| `maplerelay-text-tool.user.js` | maplerelay.com | 枫叶后台：解除 disable-devtool 反调试（F12/右键可用）；常用金额一键套用（83.60→138.00 / -¥4.40→0.00，每条带备注）；也可输数字列出所有出现位置逐条改；自带独立设置页（篡改猴菜单「⚙ 打开设置页」或页面面板「设置页」按钮），表格填「查找内容 / 修改内容 / 备注」；保存后已打开的后台页即时生效；数字边界匹配；规则存 localStorage |
 | `dayu-gsc-cf-translate.user.js` | search.google.com / *.dash.cloudflare.com | 后台语言助手：GSC 用 `hl=zh-CN` 参数切换官方中文/原文（状态本地记忆）；Cloudflare 一键跳转 Profile 语言页并定位下拉；不做词典替换 |
 | `github-chinese.user.js` | github.com / gist / status / skills | 第三方开源（GPL-3.0，原作者 沙漠之子 maboloshi）；词库与更新走 greasyfork 源，本仓库仅备份 |
 | `gemini-translate.user.js` | gemini.google.com / designer.microsoft.com | AI中文化插件：Gemini + Microsoft Designer 菜单/按钮/提示中文化；按站点拉 `gemini-dict.json` / `designer-dict.json`；默认关闭，按钮切换 |
