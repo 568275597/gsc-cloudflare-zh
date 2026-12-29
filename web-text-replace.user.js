@@ -1,18 +1,110 @@
 // ==UserScript==
-// @name         枫叶后台：反调试解除 + 文字替换面板
+// @name         网页内容修改
 // @namespace    https://github.com/568275597
-// @version      1.4.0
-// @description  解除 maplerelay.com 反调试（F12 可用）；菜单里有「打开设置页」，用表格填「查找内容 / 修改内容 / 备注」，保存后全站即时生效；也可在页面里输数字逐条改
+// @version      1.5.0
+// @description  在你自己添加的网站上改文字和数字：设置页表格填「查找内容 / 修改内容 / 备注」，保存即时生效；顺带解除部分站点的反调试（F12 可用）。默认只对 maplerelay.com 生效，其它网站请在设置页「适用网站」里自己加
 // @author       dayu
-// @match        https://maplerelay.com/*
-// @match        https://*.maplerelay.com/*
+// @match        *://*/*
 // @run-at       document-start
 // @grant        GM_setValue
 // @grant        GM_getValue
 // @grant        GM_deleteValue
 // @grant        GM_registerMenuCommand
+// @grant        GM_addValueChangeListener
 // @noframes
 // ==/UserScript==
+
+
+/* ============================================================
+ * 第零部分：配置（所有域名共享，存在篡改猴 GM 存储里）
+ *  - 适用网站列表 sites：只有命中列表的网站才改内容、才解反调试
+ *  - 规则 rules：查找内容 → 修改内容（全局共用，不分网站）
+ * ============================================================ */
+var WEBEDIT = (function () {
+  'use strict';
+  var SITES_KEY = 'webedit_sites_v5';
+  var RULES_KEY = 'webedit_rules_v5';
+  var NOTE_KEY = 'webedit_notes_v5';
+  var ON_KEY = 'webedit_on_v5';
+  var OLD_KEYS = ['maple_rules_v4', 'maple_text_rules_v3'];
+  var DEFAULT_SITES = ['maplerelay.com', '*.maplerelay.com'];
+  var DEFAULT_RULES = [
+    { from: '83.60',  to: '138.00', note: '套餐总价改展示价' },
+    { from: '-¥4.40', to: '0.00',   note: '优惠金额改零（整串替换，连 -¥ 一起去掉）' }
+  ];
+
+  function gGet(k, d) {
+    try { if (typeof GM_getValue === 'function') return GM_getValue(k, d); } catch (e) {}
+    return d;
+  }
+  function gSet(k, v) {
+    try { if (typeof GM_setValue === 'function') GM_setValue(k, v); } catch (e) {}
+  }
+
+  function normHost(p) {
+    return String(p == null ? '' : p).trim().toLowerCase()
+      .replace(/^https?:\/\//, '').replace(/\/.*$/, '').replace(/^www\.(?=.)/, 'www.');
+  }
+
+  function loadSites() {
+    var list = gGet(SITES_KEY, null);
+    if (list == null) { list = DEFAULT_SITES.slice(); gSet(SITES_KEY, list); }
+    if (!Array.isArray(list)) list = DEFAULT_SITES.slice();
+    return list.map(normHost).filter(Boolean);
+  }
+  function saveSites(list) {
+    var out = (list || []).map(normHost).filter(Boolean);
+    gSet(SITES_KEY, out);
+    return out;
+  }
+
+  function hostAllowed(host, list) {
+    host = String(host || '').toLowerCase();
+    var arr = list || loadSites();
+    for (var i = 0; i < arr.length; i++) {
+      var p = normHost(arr[i]);
+      if (!p) continue;
+      if (p.slice(0, 2) === '*.') {
+        var d = p.slice(2);
+        if (host === d || host.slice(-(d.length + 1)) === '.' + d) return true;
+      } else if (host === p || host.slice(-(p.length + 1)) === '.' + p) return true;
+    }
+    return false;
+  }
+
+  function loadRules() {
+    var list = gGet(RULES_KEY, null);
+    if (list == null) {
+      list = DEFAULT_RULES.slice();
+      gSet(RULES_KEY, list);
+    }
+    if (!Array.isArray(list)) {
+      list = [];
+      // 从旧版本迁一次（旧版把规则存在各站点 localStorage 里）
+      try {
+        for (var i = 0; i < OLD_KEYS.length; i++) {
+          var v = JSON.parse(localStorage.getItem(OLD_KEYS[i]) || 'null');
+          if (Array.isArray(v) && v.length) { list = v; break; }
+        }
+      } catch (e) {}
+      if (list.length) gSet(RULES_KEY, list);
+    }
+    return list.filter(function (r) { return r && String(r.from || '').trim(); });
+  }
+  function saveRules(list) { gSet(RULES_KEY, (list || []).filter(function (r) { return r && String(r.from || '').trim(); })); }
+
+  function isOn() { return gGet(ON_KEY, true) !== false; }
+  function setOn(v) { gSet(ON_KEY, !!v); }
+
+  function applyHere() { return isOn() && hostAllowed(location.hostname, loadSites()); }
+
+  return {
+    SITES_KEY: SITES_KEY, RULES_KEY: RULES_KEY, NOTE_KEY: NOTE_KEY, ON_KEY: ON_KEY,
+    gGet: gGet, gSet: gSet,
+    loadSites: loadSites, saveSites: saveSites, hostAllowed: hostAllowed, normHost: normHost,
+    DEFAULT_RULES: DEFAULT_RULES, loadRules: loadRules, saveRules: saveRules, isOn: isOn, setOn: setOn, applyHere: applyHere
+  };
+})();
 
 /* ============================================================
  * 第一部分：反调试旁路（必须 document-start）
@@ -20,7 +112,7 @@
  * 探测到控制台打开后：window.open('','_self') 刷白 → close() → history.back()
  * → 500ms 后跳 theajack.github.io/disable-devtool/404.html
  * ============================================================ */
-(function antiDebug() {
+if (WEBEDIT.applyHere()) (function antiDebug() {
   'use strict';
 
   // 1) 掐断检测主循环（该库 setInterval 回调源码含 isSuspend，特征唯一）
@@ -76,44 +168,25 @@
 (function textTool() {
   'use strict';
 
-  const STORE_KEY = 'maple_rules_v4';
-  const NOTE_KEY = 'maple_notes_v4';
-  const ON_KEY = 'maple_on_v4';
-  const OLD_GM_KEY = 'maple_text_rules_v3';
+  const STORE_KEY = WEBEDIT.RULES_KEY;
+  const NOTE_KEY = WEBEDIT.NOTE_KEY;
+  const ON_KEY = WEBEDIT.ON_KEY;
   const NUM_RE = /^-?\d+(?:\.\d+)?$/;
 
   /* ---------- 默认规则（设置页「恢复默认」用；也可以在面板里一键套用） ---------- */
-  const PRESET = [
-    { from: '83.60',  to: '138.00', note: '套餐总价改展示价' },
-    { from: '-¥4.40', to: '0.00',   note: '优惠金额改零（整串替换，连 -¥ 一起去掉）' },
-  ];
+  const PRESET = WEBEDIT.DEFAULT_RULES;
 
-  /* ---------- 存储：localStorage，同源共享，另一个标签页保存后本页即时生效 ---------- */
-  const lsGet = (k, d) => {
-    try { const v = localStorage.getItem(k); return v == null ? d : JSON.parse(v); }
-    catch (e) { return d; }
-  };
-  const lsSet = (k, v) => {
-    try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {}
-  };
-
-  function loadRules() {
-    let list = lsGet(STORE_KEY, null);
-    if (!Array.isArray(list)) {
-      // 从 1.3 及更早的油猴存储迁移一次
-      try {
-        const old = (typeof GM_getValue === 'function') ? GM_getValue(OLD_GM_KEY, []) : [];
-        if (Array.isArray(old) && old.length) list = old;
-      } catch (e) {}
-    }
-    return Array.isArray(list) ? list.filter(r => r && String(r.from || '').trim()) : [];
-  }
-  const saveRules = () => lsSet(STORE_KEY, rules);
+  /* ---------- 存储：篡改猴 GM 存储（所有网站共享） ---------- */
+  const lsGet = WEBEDIT.gGet;
+  const lsSet = WEBEDIT.gSet;
+  const loadRules = WEBEDIT.loadRules;
+  const saveRules = (list) => WEBEDIT.saveRules(list || rules);
 
   let rules = loadRules();
-  let enabled = lsGet(ON_KEY, true) !== false;
+  let enabled = WEBEDIT.isOn();
+  let sites = WEBEDIT.loadSites();
 
-  let presetNotes = lsGet(NOTE_KEY, {});
+  let presetNotes = WEBEDIT.gGet(NOTE_KEY, {});
   if (!presetNotes || typeof presetNotes !== 'object') presetNotes = {};
 
   const escapeReg = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -139,7 +212,7 @@
         const p = node.parentElement;
         if (!p || SKIP_TAGS.test(p.tagName)) return NodeFilter.FILTER_REJECT;
         // 排除脚本自己的面板与按钮，避免搜到自己写的提示文字
-        if (p.closest && p.closest('#maple-panel, #maple-btn')) return NodeFilter.FILTER_REJECT;
+        if (p.closest && p.closest('#maple-panel, #maple-btn, #maple-set')) return NodeFilter.FILTER_REJECT;
         return NodeFilter.FILTER_ACCEPT;
       }
     });
@@ -222,24 +295,25 @@
     rules.forEach(r => applyRule(r));
   }
 
-  /* ---------- 设置页（菜单「打开设置页」跳到 ?maple=settings） ---------- */
-  function isSettingsPage() {
-    try {
-      const u = new URL(location.href);
-      if (u.searchParams.get('maple') === 'settings') return true;
-      if (u.hash.replace('#', '') === 'maple-settings') return true;
-    } catch (e) {}
-    return false;
+  /* ---------- 设置页：在任意网站页面上铺一层全屏浮层（不跳转、不改网址） ---------- */
+  function closeSettings() {
+    const el = document.getElementById('maple-set');
+    if (el) el.remove();
   }
-
   function openSettingsPage() {
-    try { window.open(location.origin + '/?maple=settings', '_blank'); } catch (e) {}
+    if (document.getElementById('maple-set')) { closeSettings(); return; }
+    if (!document.body) {
+      document.addEventListener('DOMContentLoaded', renderSettingsPage, { once: true });
+      return;
+    }
+    renderSettingsPage();
   }
 
   const SET_CSS = `
-  :root{--bg:#f6f7f9;--line:#e6e8eb;--text:#1c1f23;--muted:#6b7280;--blue:#1877f2;--red:#d93025;--green:#15803d}
-  html,body{background:var(--bg)!important;overflow:auto!important;height:auto!important}
-  body{margin:0;color:var(--text);font:14px/1.6 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
+  #maple-set{--bg:#f6f7f9;--line:#e6e8eb;--text:#1c1f23;--muted:#6b7280;--blue:#1877f2;--red:#d93025;--green:#15803d;
+    position:fixed;inset:0;z-index:2147483646;overflow:auto;background:var(--bg);color:var(--text);
+    font:14px/1.6 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
+  #maple-set *{box-sizing:border-box}
   #maple-set .wrap{max-width:880px;margin:0 auto;padding:36px 20px 80px}
   #maple-set h1{font-size:22px;margin:0 0 6px}
   #maple-set .sub{color:var(--muted);font-size:13px;margin-bottom:22px;line-height:1.7}
@@ -253,7 +327,7 @@
   #maple-set td:last-child{border-radius:0 9px 9px 0;border-right:1px solid var(--line)}
   #maple-set td input{width:100%;border:0;background:transparent;padding:10px 12px;font-size:14px;outline:none;font-family:inherit;color:var(--text)}
   #maple-set td input:focus{background:#fff}
-  #maple-set .c-from{width:32%}#maple-set .c-to{width:32%}#maple-set .c-note{width:28%}#maple-set .c-del{width:46px;text-align:center}
+  #maple-set .c-from{width:32%}#maple-set .c-to{width:32%}#maple-set .c-note{width:28%}#maple-set .c-site{width:100%}#maple-set .c-del{width:46px;text-align:center}
   #maple-set .del{border:0;background:transparent;cursor:pointer;color:#a0a7b2;font-size:18px;line-height:1;padding:4px 6px;border-radius:6px}
   #maple-set .del:hover{color:var(--red);background:#fdecea}
   #maple-set .tag{display:inline-block;font-size:10.5px;color:#6b7280;background:#eef1f5;border-radius:5px;padding:1px 6px;margin-left:6px;vertical-align:middle}
@@ -278,21 +352,23 @@
   `;
 
   function renderSettingsPage() {
-    document.body.innerHTML = '';
-    document.title = '枫叶后台 · 改数字 设置';
-    const st = document.createElement('style');
-    st.textContent = SET_CSS;
-    document.head.appendChild(st);
+    if (document.getElementById('maple-set')) return;
+    if (!document.getElementById('maple-set-css')) {
+      const st = document.createElement('style');
+      st.id = 'maple-set-css';
+      st.textContent = SET_CSS;
+      document.head.appendChild(st);
+    }
 
     const root = document.createElement('div');
     root.id = 'maple-set';
     root.innerHTML = `
       <div class="wrap">
-        <h1>枫叶后台 · 改数字</h1>
-        <div class="sub">左列填页面上原本显示的内容（查找内容），右列填想让它显示成什么（修改内容）。保存后，已打开的 maplerelay.com 页面会立即套用，不用刷新。</div>
+        <h1>网页内容修改 · 设置</h1>
+        <div class="sub">左列填页面上原本显示的内容（查找内容），右列填想让它显示成什么（修改内容）。保存后，所有命中的已打开页面会立即套用，不用刷新。</div>
         <div class="card">
           <div class="card-head">
-            <h2>替换规则</h2>
+            <h2>替换规则 <span class="tips">（所有适用网站共用一套）</span></h2>
             <label class="switch"><input type="checkbox" id="ms-on"><span>启用替换</span></label>
           </div>
           <table>
@@ -309,7 +385,24 @@
             <button class="btn primary" id="ms-save">保存</button>
             <button class="btn danger" id="ms-clear">清空全部</button>
             <button class="btn" id="ms-reset">恢复默认</button>
-            <button class="btn" id="ms-back">回到后台首页</button>
+            <button class="btn" id="ms-close">关闭</button>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head">
+            <h2>适用网站（只在这些网站改内容）</h2>
+            <button class="btn" id="ms-addsite">＋ 加入当前网站</button>
+          </div>
+          <table>
+            <thead><tr>
+              <th class="c-site">域名，一行一个（<code>*.abc.com</code> 表示所有子域名）</th>
+              <th class="c-del"></th>
+            </tr></thead>
+            <tbody id="ms-sites"></tbody>
+          </table>
+          <div class="toolbar">
+            <button class="btn primary" id="ms-savesite">保存网站列表</button>
+            <span class="tips" style="padding:8px 0">当前网站：<code id="ms-host"></code></span>
           </div>
         </div>
         <div class="card">
@@ -319,7 +412,7 @@
             • <b>带符号 / 单位</b>（<code>-¥4.40</code>、<code>44 GB</code>）按整串文字匹配，写全整串最准；想保留符号就把修改内容写成 <code>-¥0.00</code>。<br>
             • 查找内容要和页面显示的一模一样（含 <code>¥</code>、<code>-</code>、空格）。<br>
             • 只改可见文字，canvas / svg 图表里画的数字改不到。<br>
-            • 规则存在本机浏览器 localStorage，不上传任何服务器。
+            • 规则和网站列表都存在本机篡改猴里，所有网站共用，不上传任何服务器。<br>• 改完刷新页面生效；「启用替换」关掉后刷新页面即恢复原文。
           </div>
         </div>
       </div>
@@ -433,8 +526,60 @@
       render();
       flash('已恢复默认');
     });
-    root.querySelector('#ms-back').addEventListener('click', () => {
-      location.href = location.origin + '/dashboard';
+    root.querySelector('#ms-close').addEventListener('click', closeSettings);
+
+    /* ---- 适用网站 ---- */
+    const sitesEl = root.querySelector('#ms-sites');
+    const hostEl = root.querySelector('#ms-host');
+    hostEl.textContent = location.hostname;
+    let siteList = (sites && sites.length) ? sites.slice() : [''];
+
+    function readSiteInputs() {
+      return [...sitesEl.querySelectorAll('input')].map(i => i.value);
+    }
+    function renderSites() {
+      sitesEl.innerHTML = '';
+      siteList.forEach(v => {
+        const tr = document.createElement('tr');
+        const td = document.createElement('td');
+        td.className = 'c-site';
+        const inp = document.createElement('input');
+        inp.type = 'text';
+        inp.placeholder = '例如 example.com 或 *.example.com';
+        inp.value = v;
+        td.appendChild(inp);
+        const td2 = document.createElement('td');
+        td2.className = 'c-del';
+        const del = document.createElement('button');
+        del.className = 'del'; del.textContent = '×'; del.title = '删除这一行';
+        del.addEventListener('click', () => {
+          const idx = [...sitesEl.children].indexOf(tr);
+          siteList = readSiteInputs();
+          siteList.splice(idx, 1);
+          if (!siteList.length) siteList = [''];
+          renderSites();
+        });
+        td2.appendChild(del);
+        tr.appendChild(td); tr.appendChild(td2);
+        sitesEl.appendChild(tr);
+      });
+    }
+    renderSites();
+
+    root.querySelector('#ms-addsite').addEventListener('click', () => {
+      siteList = readSiteInputs();
+      const h = location.hostname;
+      if (siteList.some(x => WEBEDIT.normHost(x) === WEBEDIT.normHost(h))) { flash('当前网站已经在列表里了', true); return; }
+      siteList.push(h);
+      renderSites();
+      flash('已加入 ' + h + '，记得点「保存网站列表」');
+    });
+    root.querySelector('#ms-savesite').addEventListener('click', () => {
+      const out = WEBEDIT.saveSites(readSiteInputs());
+      sites = out;
+      siteList = out.length ? out.slice() : [''];
+      renderSites();
+      flash('网站列表已保存（' + out.length + ' 个）');
     });
     onEl.addEventListener('change', () => {
       enabled = onEl.checked;
@@ -770,11 +915,15 @@
   }
 
   function initUI() {
-    const style = document.createElement('style');
-    style.textContent = CSS;
-    document.head.appendChild(style);
+    if (document.getElementById('maple-btn')) return;
+    if (!document.getElementById('maple-css')) {
+      const style = document.createElement('style');
+      style.id = 'maple-css';
+      style.textContent = CSS;
+      document.head.appendChild(style);
+    }
 
-    const btn = el('div', null, '改数字');
+    const btn = el('div', null, '改内容');
     btn.id = 'maple-btn';
     btn.dataset.drag = '0';
     document.body.appendChild(btn);
@@ -854,51 +1003,72 @@
   }
 
   /* ---------- 启动 ---------- */
-  function boot() {
-    // 设置页：直接把站点内容替换成我们的设置界面
-    if (isSettingsPage()) {
-      renderSettingsPage();
-      return;
-    }
-
-    processRules();
-    initUI();
-
-    // 篡改猴菜单里加两项
-    try {
-      if (typeof GM_registerMenuCommand === 'function') {
-        GM_registerMenuCommand('⚙ 打开设置页（改数字规则）', openSettingsPage);
-        GM_registerMenuCommand('🔄 重新套用规则', () => {
-          rules = loadRules();
-          enabled = lsGet(ON_KEY, true) !== false;
-          processRules();
-          toast('已重新套用 ' + rules.length + ' 条规则');
-        });
-      }
-    } catch (e) {}
-
-    // 另一个标签页（设置页）保存后，这里即时生效
-    window.addEventListener('storage', (e) => {
-      if (e.key === STORE_KEY) {
-        rules = loadRules();
-        processRules();
-        toast('规则已更新（' + rules.length + ' 条）');
-      } else if (e.key === ON_KEY) {
-        enabled = lsGet(ON_KEY, true) !== false;
-        if (enabled) { processRules(); toast('替换已启用'); }
-        else { toast('替换已暂停，刷新页面恢复原文'); }
-      }
-    });
-
+  let watcher = null;
+  function startWatching() {
+    if (watcher) return;
     let timer = null;
-    new MutationObserver((muts) => {
-      // 文本被 Vue 改写过的节点，允许重新套规则
+    watcher = new MutationObserver((muts) => {
+      // 文本被站点框架改写过的节点，允许重新套规则
       muts.forEach(m => {
         if (m.type === 'characterData' && m.target && done.has(m.target)) done.delete(m.target);
       });
       if (timer) return;
       timer = setTimeout(() => { timer = null; processRules(); }, 120);
-    }).observe(document.body, { childList: true, subtree: true, characterData: true });
+    });
+    watcher.observe(document.body, { childList: true, subtree: true, characterData: true });
+  }
+
+  function reapply() {
+    rules = loadRules();
+    enabled = WEBEDIT.isOn();
+    sites = WEBEDIT.loadSites();
+    if (enabled && WEBEDIT.hostAllowed(location.hostname, sites)) {
+      processRules();
+      initUI();
+      startWatching();
+    }
+  }
+
+  function boot() {
+    // 菜单：任何网站都有，方便把当前网站加入列表、随时进设置页
+    try {
+      if (typeof GM_registerMenuCommand === 'function') {
+        GM_registerMenuCommand('⚙ 打开设置页（改内容 / 适用网站）', openSettingsPage);
+        GM_registerMenuCommand('➕ 把当前网站加入适用列表', () => {
+          const h = location.hostname;
+          let list = WEBEDIT.loadSites();
+          if (WEBEDIT.hostAllowed(h, list)) { toast(h + ' 已在列表里'); return; }
+          list.push(h);
+          WEBEDIT.saveSites(list);
+          sites = WEBEDIT.loadSites();
+          if (WEBEDIT.isOn()) { rules = loadRules(); processRules(); initUI(); startWatching(); }
+          toast('已加入 ' + h + '，马上生效');
+        });
+        GM_registerMenuCommand('🔄 重新套用规则', () => {
+          reapply();
+          toast('已重新套用 ' + rules.length + ' 条规则');
+        });
+      }
+    } catch (e) {}
+
+    // 只在命中的网站上干活
+    if (!WEBEDIT.applyHere()) return;
+
+    processRules();
+    initUI();
+    startWatching();
+
+    // 其它标签页（设置页）保存后，本页即时生效（GM 存储跨域名可监听）
+    try {
+      if (typeof GM_addValueChangeListener === 'function') {
+        GM_addValueChangeListener(STORE_KEY, () => { reapply(); toast('规则已更新（' + loadRules().length + ' 条）'); });
+        GM_addValueChangeListener(ON_KEY, () => {
+          reapply();
+          toast(WEBEDIT.isOn() ? '替换已启用' : '替换已暂停，刷新页面恢复原文');
+        });
+        GM_addValueChangeListener(WEBEDIT.SITES_KEY, () => { reapply(); });
+      }
+    } catch (e) {}
   }
 
   if (document.readyState === 'loading') {
