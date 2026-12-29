@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         网页内容修改
 // @namespace    https://github.com/568275597
-// @version      1.5.1
-// @description  在你自己添加的网站上改文字和数字：设置页表格填「查找内容 / 修改内容 / 备注」，保存即时生效；下拉框（select）里的选项文字也能搜到、能改。顺带解除部分站点的反调试（F12 可用）。默认只对 maplerelay.com 生效，其它网站请在设置页「适用网站」里自己加
+// @version      1.6.0
+// @description  在你自己添加的网站上改文字和数字：设置页表格填「查找内容 / 修改内容 / 备注」，保存即时生效；下拉框（select）里的选项文字也能搜到、能改；页面打开即已是改后的内容（不会先闪一下原文）。顺带解除部分站点的反调试（F12 可用）。默认只对 maplerelay.com 生效，其它网站请在设置页「适用网站」里自己加
 // @author       dayu
 // @match        *://*/*
 // @run-at       document-start
@@ -134,7 +134,7 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
       return rawOpen.apply(window, arguments);
     };
   } catch (e) {}
-  try { window.close = function () {}; } catch (e) {}
+  try { window.__weRawClose = window.close; window.close = function () {}; } catch (e) {}
 
   // 3) 拦住跳 404 页的 setTimeout
   try {
@@ -295,24 +295,62 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
     rules.forEach(r => applyRule(r));
   }
 
-  /* ---------- 设置页：在任意网站页面上铺一层全屏浮层（不跳转、不改网址） ---------- */
+  /* ---------- 设置页：单独一个标签页（原页面不动），设置页里有「返回」 ---------- */
+  const SETTINGS_HASH = '#webedit-settings';
+
+  function isSettingsUrl() {
+    try { return location.hash === SETTINGS_HASH; } catch (e) { return false; }
+  }
+
+  function settingsUrl() {
+    return location.origin + location.pathname + location.search + SETTINGS_HASH;
+  }
+
   function closeSettings() {
     const el = document.getElementById('maple-set');
     if (el) el.remove();
   }
-  function openSettingsPage() {
-    if (document.getElementById('maple-set')) { closeSettings(); return; }
-    if (!document.body) {
-      document.addEventListener('DOMContentLoaded', renderSettingsPage, { once: true });
+
+  // 设置页里的「返回原来的页面」：本页是脚本新开的标签，直接关掉；关不掉就跳回不带参数的地址
+  function backFromSettings() {
+    const el = document.getElementById('maple-set');
+    if (el && el.dataset.mode === 'tab') {
+      try { (window.__weRawClose || window.close).call(window); } catch (e) {}
+      setTimeout(() => {
+        if (!document.hidden && document.getElementById('maple-set')) {
+          location.replace(location.origin + location.pathname + location.search);
+        }
+      }, 120);
       return;
     }
-    renderSettingsPage();
+    closeSettings();
+  }
+
+  function openSettingsPage() {
+    // 已经是设置页：当作返回
+    if (isSettingsUrl()) { backFromSettings(); return; }
+    if (document.getElementById('maple-set')) { closeSettings(); return; }
+
+    let win = null;
+    try { win = window.open(settingsUrl(), '_blank'); } catch (e) {}
+    if (win) return;   // 新标签页打开成功，原页面保持原样
+    // 被弹窗拦截就在本页铺浮层兜底
+    if (!document.body) {
+      document.addEventListener('DOMContentLoaded', () => renderSettingsPage('overlay'), { once: true });
+      return;
+    }
+    renderSettingsPage('overlay');
   }
 
   const SET_CSS = `
   #maple-set{--bg:#f6f7f9;--line:#e6e8eb;--text:#1c1f23;--muted:#6b7280;--blue:#1877f2;--red:#d93025;--green:#15803d;
     position:fixed;inset:0;z-index:2147483646;overflow:auto;background:var(--bg);color:var(--text);
     font:14px/1.6 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
+  #maple-set.tab{position:static;min-height:100vh;z-index:auto}
+  #maple-set .topbar{position:sticky;top:0;z-index:5;background:#fff;border-bottom:1px solid var(--line);
+    display:flex;justify-content:space-between;align-items:center;gap:12px;padding:10px 20px;font-size:13px}
+  #maple-set .topbar .r{display:flex;gap:8px}
+  #maple-set .topbar b{color:var(--text)}
   #maple-set *{box-sizing:border-box}
   #maple-set .wrap{max-width:880px;margin:0 auto;padding:36px 20px 80px}
   #maple-set h1{font-size:22px;margin:0 0 6px}
@@ -351,7 +389,8 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
   #maple-set .st.err{background:#b91c1c}
   `;
 
-  function renderSettingsPage() {
+  function renderSettingsPage(mode) {
+    mode = mode || 'tab';
     if (document.getElementById('maple-set')) return;
     if (!document.getElementById('maple-set-css')) {
       const st = document.createElement('style');
@@ -362,7 +401,13 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
 
     const root = document.createElement('div');
     root.id = 'maple-set';
+    root.dataset.mode = mode;
+    if (mode === 'tab') root.className = 'tab';
     root.innerHTML = `
+      <div class="topbar">
+        <div>改完点右边「返回」，这个设置页会关掉，原页面还在</div>
+        <div class="r"><button class="btn" id="ms-back2">← 返回原来的页面</button></div>
+      </div>
       <div class="wrap">
         <h1>网页内容修改 · 设置</h1>
         <div class="sub">左列填页面上原本显示的内容（查找内容），右列填想让它显示成什么（修改内容）。保存后，所有命中的已打开页面会立即套用，不用刷新。</div>
@@ -385,7 +430,7 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
             <button class="btn primary" id="ms-save">保存</button>
             <button class="btn danger" id="ms-clear">清空全部</button>
             <button class="btn" id="ms-reset">恢复默认</button>
-            <button class="btn" id="ms-close">关闭</button>
+            <button class="btn" id="ms-close">← 返回原来的页面</button>
           </div>
         </div>
         <div class="card">
@@ -526,7 +571,9 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
       render();
       flash('已恢复默认');
     });
-    root.querySelector('#ms-close').addEventListener('click', closeSettings);
+    root.querySelector('#ms-close').addEventListener('click', backFromSettings);
+    root.querySelector('#ms-back2').addEventListener('click', backFromSettings);
+    root.addEventListener('keydown', (e) => { if (e.key === 'Escape') backFromSettings(); });
 
     /* ---- 适用网站 ---- */
     const sitesEl = root.querySelector('#ms-sites');
@@ -596,9 +643,14 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
 
   /* ---------- UI ---------- */
   const CSS = `
-  #maple-btn{position:fixed;left:12px;bottom:12px;z-index:2147483647;padding:7px 12px;border-radius:8px;
-    font-size:12px;line-height:1.2;background:#1877f2;color:#fff;cursor:pointer;user-select:none;
-    box-shadow:0 2px 10px rgba(0,0,0,.25);font-family:system-ui,-apple-system,"Microsoft YaHei",sans-serif}
+  #maple-btn{position:fixed;left:12px;bottom:12px;z-index:2147483647;width:34px;height:34px;box-sizing:border-box;
+    border-radius:50%;background:#fff;border:1px solid rgba(0,0,0,.12);cursor:pointer;user-select:none;
+    display:flex;align-items:center;justify-content:center;padding:0;overflow:hidden;
+    box-shadow:0 2px 10px rgba(0,0,0,.22);font-family:system-ui,-apple-system,"Microsoft YaHei",sans-serif;
+    transition:transform .15s,box-shadow .15s}
+  #maple-btn:hover{transform:scale(1.08);box-shadow:0 4px 14px rgba(0,0,0,.28)}
+  #maple-btn img{width:20px;height:20px;display:block;object-fit:contain;border-radius:5px;pointer-events:none}
+  #maple-btn svg{width:18px;height:18px;display:block;pointer-events:none;color:#1877f2}
   #maple-panel{position:fixed;right:16px;bottom:16px;width:460px;max-height:76vh;display:none;z-index:2147483647;
     background:#fff;color:#1a1a1a;border-radius:12px;box-shadow:0 8px 40px rgba(0,0,0,.28);
     font-family:system-ui,-apple-system,"Microsoft YaHei",sans-serif;font-size:13px;overflow:hidden}
@@ -917,6 +969,40 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
     if (show !== false) { renderPresets(); renderRules(); }
   }
 
+  // 图标：优先用当前站点自己的 logo（favicon），取不到就用画笔图标
+  function siteFaviconUrl() {
+    try {
+      const links = [...document.querySelectorAll('link[rel]')];
+      for (const l of links) {
+        const rel = (l.getAttribute('rel') || '').toLowerCase();
+        if (!/(^|\s)(icon|shortcut|apple-touch-icon)(\s|$)/.test(rel)) continue;
+        const href = l.getAttribute('href');
+        if (!href) continue;
+        if (/^data:image\//.test(href)) return href;
+        try { return new URL(href, location.href).href; } catch (e) {}
+      }
+    } catch (e) {}
+    return location.origin + '/favicon.ico';
+  }
+
+  const PENCIL_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" '
+    + 'stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>';
+
+  function buildIcon() {
+    const wrap = document.createDocumentFragment();
+    const img = document.createElement('img');
+    img.alt = '';
+    img.referrerPolicy = 'no-referrer';
+    img.addEventListener('error', () => {
+      const box = document.createElement('span');
+      box.innerHTML = PENCIL_SVG;
+      if (img.parentNode) img.parentNode.replaceChild(box.firstChild, img);
+    }, { once: true });
+    img.src = siteFaviconUrl();
+    wrap.appendChild(img);
+    return wrap;
+  }
+
   function initUI() {
     if (document.getElementById('maple-btn')) return;
     if (!document.getElementById('maple-css')) {
@@ -926,9 +1012,11 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
       document.head.appendChild(style);
     }
 
-    const btn = el('div', null, '改内容');
+    const btn = el('div');
     btn.id = 'maple-btn';
     btn.dataset.drag = '0';
+    btn.title = '网页内容修改（点开改内容）';
+    btn.appendChild(buildIcon());
     document.body.appendChild(btn);
     btn.addEventListener('mousemove', (e) => {
       if (Math.abs(e.movementX) + Math.abs(e.movementY) > 4) btn.dataset.drag = '1';
@@ -1007,18 +1095,25 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
 
   /* ---------- 启动 ---------- */
   let watcher = null;
+  let rafId = 0;
   function startWatching() {
     if (watcher) return;
-    let timer = null;
     watcher = new MutationObserver((muts) => {
       // 文本被站点框架改写过的节点，允许重新套规则
       muts.forEach(m => {
         if (m.type === 'characterData' && m.target && done.has(m.target)) done.delete(m.target);
       });
-      if (timer) return;
-      timer = setTimeout(() => { timer = null; processRules(); }, 120);
+      // 立刻套一遍（在浏览器绘制之前完成，所以看不到原文闪一下）
+      processRules();
+      // 下一帧再补一遍，兜住站点异步重渲染
+      if (!rafId) {
+        rafId = (window.requestAnimationFrame || function (f) { return setTimeout(f, 16); })(() => {
+          rafId = 0;
+          processRules();
+        });
+      }
     });
-    watcher.observe(document.body, { childList: true, subtree: true, characterData: true });
+    watcher.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
   }
 
   function reapply() {
@@ -1032,7 +1127,36 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
     }
   }
 
+  // 设置页专用标签：清空宿主页面再渲染，并持续挡住站点脚本往这一页塞东西
+  function renderSettingsTab() {
+    if (!document.body) {
+      document.addEventListener('DOMContentLoaded', renderSettingsTab, { once: true });
+      return;
+    }
+    try { document.title = '网页内容修改 · 设置'; } catch (e) {}
+    // 先挡一轮，避免站点 mount 时又铺满屏幕
+    document.body.innerHTML = '';
+    renderSettingsPage('tab');
+    const guard = new MutationObserver((muts) => {
+      muts.forEach(m => {
+        m.addedNodes && m.addedNodes.forEach(n => {
+          if (n.nodeType !== 1) return;
+          if (n.id && n.id.indexOf('maple') === 0) return;
+          if (n.closest && n.closest('#maple-set')) return;
+          try { n.remove(); } catch (e) {}
+        });
+      });
+    });
+    guard.observe(document.body, { childList: true });
+  }
+
   function boot() {
+    // 设置页（单独标签）：把这一页变成设置界面，原网页不受影响
+    if (isSettingsUrl()) {
+      renderSettingsTab();
+      return;
+    }
+
     // 菜单：任何网站都有，方便把当前网站加入列表、随时进设置页
     try {
       if (typeof GM_registerMenuCommand === 'function') {
