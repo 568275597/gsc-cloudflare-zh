@@ -2,6 +2,10 @@
 
 本仓库存放自用油猴（Tampermonkey）脚本本体与配套词表；换电脑后可从汇总安装页逐条安装。
 
+## Chrome 扩展版（可选）
+
+`maple-replacer-ext/` 是同一功能的扩展版，有自己的设置页（`options.html`）：表格填「查找内容 / 修改内容 / 备注」，保存即生效。打包好的 `maple-replacer-ext.zip` 下载解压后，在 `chrome://extensions/` 开开发者模式 →「加载已解压的扩展程序」选文件夹。规则存在 `chrome.storage.local`，与油猴版互不影响。
+
 ## 安装页
 
 浏览器打开汇总页，点「安装」按钮，油猴会弹出确认：
@@ -23,6 +27,10 @@ https://htmlpreview.github.io/?https://raw.githubusercontent.com/568275597/gsc-c
 | `gemini-translate.user.js` | gemini.google.com / designer.microsoft.com | AI中文化插件：Gemini + Microsoft Designer 菜单/按钮/提示中文化；按站点拉 `gemini-dict.json` / `designer-dict.json`；默认关闭，按钮切换 |
 | `gemini-dict.json` | — | Gemini 中文化远程词表 |
 | `designer-dict.json` | — | Microsoft Designer 中文化远程词表 |
+
+## Chrome 扩展版（可选）
+
+`maple-replacer-ext/` 是同一功能的扩展版，有自己的设置页（`options.html`）：表格填「查找内容 / 修改内容 / 备注」，保存即生效。打包好的 `maple-replacer-ext.zip` 下载解压后，在 `chrome://extensions/` 开开发者模式 →「加载已解压的扩展程序」选文件夹。规则存在 `chrome.storage.local`，与油猴版互不影响。
 
 ## 安装
 
