@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         枫叶后台：反调试解除 + 文字替换面板
 // @namespace    https://github.com/568275597
-// @version      1.2.0
-// @description  解除 maplerelay.com 的 disable-devtool 反调试（F12 / 右键可用）；输数字自动列出页面所有出现位置，点一条即可改（数字按边界匹配，44 不误伤 144 / 44.1）
+// @version      1.3.0
+// @description  解除 maplerelay.com 的 disable-devtool 反调试（F12 / 右键可用）；常用金额一键套用（1199.99→99.99，带备注）；也可输数字列出页面所有出现位置逐条改
 // @author       dayu
 // @match        https://maplerelay.com/*
 // @match        https://*.maplerelay.com/*
@@ -76,7 +76,18 @@
   'use strict';
 
   const STORE_KEY = 'maple_text_rules_v3';
+  const NOTE_KEY = 'maple_preset_notes_v1';
   const NUM_RE = /^-?\d+(?:\.\d+)?$/;
+
+  /* ---------- 常用金额预设 ----------
+   * 加一条就多一行；from 是页面上显示的金额，to 是要改成，note 是给你自己看的备注
+   * 点面板里的卡片即套用，数字按边界匹配，1199.99 不会命中 1199.999 / 11199.99
+   */
+  const PRESET = [
+    { from: '1199.99', to: '99.99', note: '套餐总价改展示价' },
+    // { from: '599.99',  to: '59.99', note: '半年付' },
+    // { from: '1199.99', to: '99.99', note: '' },
+  ];
 
   /* ---------- 存储 ---------- */
   const gmGet = (k, d) => {
@@ -90,6 +101,9 @@
 
   let rules = gmGet(STORE_KEY, []);
   if (!Array.isArray(rules)) rules = [];
+
+  let presetNotes = gmGet(NOTE_KEY, {});
+  if (!presetNotes || typeof presetNotes !== 'object') presetNotes = {};
 
   const escapeReg = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const SKIP_TAGS = /^(SCRIPT|STYLE|NOSCRIPT|TEXTAREA|INPUT|CODE|PRE|OPTION)$/;
@@ -159,7 +173,7 @@
   // 已处理节点登记（按规则序号），防止 44→144 之类自匹配死循环
   const done = new WeakMap();
 
-  function applyRule(rule, idx) {
+  function applyRule(rule) {
     const m = buildMatcher(rule);
     if (!m) return;
 
@@ -173,7 +187,7 @@
       walkTextNodes(root).forEach(node => {
         let set = done.get(node);
         if (!set) { set = new Set(); done.set(node, set); }
-        if (set.has(idx)) return;
+        if (set.has(rule)) return;
 
         const cur = node.nodeValue;
         let v = cur;
@@ -187,13 +201,13 @@
           }
         }
         if (v !== cur) node.nodeValue = v;
-        set.add(idx);
+        set.add(rule);
       });
     });
   }
 
   function processRules() {
-    rules.forEach((r, i) => applyRule(r, i));
+    rules.forEach(r => applyRule(r));
   }
 
   /* ---------- UI ---------- */
@@ -220,6 +234,17 @@
   #maple-panel .hit .txt b{background:#fff3bf;color:#c00;font-weight:600}
   #maple-panel .hit .meta{font-size:11px;color:#9099a3;margin-top:3px;display:flex;justify-content:space-between;gap:8px}
   #maple-panel .hit .meta .go{color:#1877f2}
+  #maple-panel .presets{padding:9px 14px 11px;border-bottom:1px solid #eee;background:#fffdf6}
+  #maple-panel .presets .ttl{font-size:11.5px;color:#9a7b2e;margin-bottom:7px}
+  #maple-panel .preset{border:1px solid #f0e6c8;background:#fffef9;border-radius:8px;padding:7px 10px;margin-bottom:6px}
+  #maple-panel .preset .line{font-size:13px;font-weight:600;color:#8a5b00;display:flex;justify-content:space-between;align-items:center;gap:8px}
+  #maple-panel .preset .line .l{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #maple-panel .preset .line .arw{color:#c0a149;font-weight:400;padding:0 3px}
+  #maple-panel .preset .line .btn{font-size:11.5px;font-weight:600;background:#f0b429;color:#5a3b00;border-radius:6px;padding:4px 9px;cursor:pointer;white-space:nowrap}
+  #maple-panel .preset .line .btn.done{background:#e7f7ec;color:#15803d}
+  #maple-panel .preset .note{font-size:11.5px;color:#8a929b;margin-top:4px;line-height:1.5;display:flex;gap:6px;align-items:center}
+  #maple-panel .preset .note .edit{color:#1877f2;cursor:pointer;font-size:11px}
+  #maple-panel .preset .note .miss{color:#c2410c}
   #maple-panel .sec{font-size:11.5px;color:#8a929b;margin:12px 0 6px;display:flex;justify-content:space-between;align-items:center}
   #maple-panel .row{display:flex;gap:6px;align-items:center;margin-bottom:6px;font-size:12px}
   #maple-panel .row .frm{flex:1;min-width:0;color:#555;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -357,7 +382,7 @@
     };
     rules.push(rule);
     gmSet(STORE_KEY, rules);
-    applyRule(rule, rules.length - 1);
+    applyRule(rule);
 
     // 若锁定失败（页面上没出现新值），退回全局替换并提示
     if (!item.sel) {
@@ -375,10 +400,93 @@
     const rule = { from: key, to: next.trim(), whole: false, sel: '' };
     rules.push(rule);
     gmSet(STORE_KEY, rules);
-    applyRule(rule, rules.length - 1);
+    applyRule(rule);
     toast('全部替换完成，已保存');
     renderRules();
     search(key);
+  }
+
+  /* ---------- 常用金额预设 ---------- */
+  const presetKey = (p) => p.from + '→' + p.to;
+
+  function pageHasValue(v) {
+    const re = NUM_RE.test(v)
+      ? new RegExp('(?<![\\d.])' + escapeReg(v) + '(?![\\d.])')
+      : new RegExp(escapeReg(v));
+    return walkTextNodes(document.body).some(n => re.test(n.nodeValue));
+  }
+
+  function applyPreset(p) {
+    rules = rules.filter(r => !(r.from === p.from && r.to === p.to && !r.sel));
+    const rule = {
+      from: p.from,
+      to: p.to,
+      whole: false,
+      sel: '',
+      note: presetNotes[presetKey(p)] != null ? presetNotes[presetKey(p)] : (p.note || '')
+    };
+    rules.push(rule);
+    gmSet(STORE_KEY, rules);
+    applyRule(rule);
+    renderPresets();
+    renderRules();
+    toast('已套用 ' + p.from + ' → ' + p.to);
+  }
+
+  function renderPresets() {
+    const box = document.getElementById('maple-presets');
+    if (!box) return;
+    box.innerHTML = '';
+    if (!PRESET.length) {
+      box.appendChild(el('div', 'ttl', '常用金额：脚本里 PRESET 还没填'));
+      return;
+    }
+    box.appendChild(el('div', 'ttl', '常用金额 · 点「套用」直接改到页面上，备注可自己改'));
+
+    PRESET.forEach(p => {
+      const key = presetKey(p);
+      const note = presetNotes[key] != null ? presetNotes[key] : (p.note || '');
+      const applied = rules.some(r => r.from === p.from && r.to === p.to && !r.sel);
+      const found = pageHasValue(p.from);
+
+      const card = el('div', 'preset');
+
+      const line = el('div', 'line');
+      const left = el('span', 'l');
+      left.appendChild(document.createTextNode(p.from));
+      left.appendChild(el('span', 'arw', ' → '));
+      left.appendChild(document.createTextNode(p.to));
+      line.appendChild(left);
+
+      const btn = el('span', 'btn' + (applied ? ' done' : ''), applied ? '已套用' : '套用');
+      btn.onclick = () => applyPreset(p);
+      line.appendChild(btn);
+      card.appendChild(line);
+
+      const noteRow = el('div', 'note');
+      noteRow.appendChild(document.createTextNode('备注：' + (note || '未填')));
+      if (!found) noteRow.appendChild(el('span', 'miss', '· 当前页没找到该金额'));
+      const edit = el('span', 'edit', '改备注');
+      edit.onclick = (e) => {
+        e.stopPropagation();
+        const v = prompt('这条金额的备注（写给自己看，比如"套餐总价"）', note);
+        if (v === null) return;
+        presetNotes[key] = v;
+        gmSet(NOTE_KEY, presetNotes);
+        // 已套用的同名规则，备注同步过去
+        let touched = false;
+        rules.forEach(r => {
+          if (r.from === p.from && r.to === p.to) { r.note = v; touched = true; }
+        });
+        if (touched) gmSet(STORE_KEY, rules);
+        renderPresets();
+        renderRules();
+      };
+      noteRow.appendChild(edit);
+      card.appendChild(noteRow);
+
+      box.appendChild(card);
+    });
   }
 
   /* ---------- 规则区 ---------- */
@@ -401,6 +509,7 @@
       row.appendChild(el('span', null, '→'));
       row.appendChild(el('span', 'to', String(r.to)));
       row.appendChild(el('span', 'tag', r.sel ? '定位' : '全局'));
+      if (r.note) row.title = '备注：' + r.note;
       const del = el('span', 'del', '×');
       del.title = '删除这条规则';
       del.onclick = () => {
@@ -418,7 +527,7 @@
     const p = document.getElementById('maple-panel');
     if (!p) return;
     p.classList.toggle('show', show !== false);
-    if (show !== false) { renderRules(); }
+    if (show !== false) { renderPresets(); renderRules(); }
   }
 
   function initUI() {
@@ -452,6 +561,10 @@
 
     panel.appendChild(el('div', 'tip',
       '第 1 步：输入要改的数字 →「查找」。第 2 步：在结果里点那一条（悬停会在页面高亮）→ 填新值。数字按边界匹配，改 44 不影响 144 / 44.1。'));
+
+    const presetsBox = el('div', 'presets');
+    presetsBox.id = 'maple-presets';
+    panel.appendChild(presetsBox);
 
     const srch = el('div', 'srch');
     const input = document.createElement('input');

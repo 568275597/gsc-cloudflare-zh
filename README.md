@@ -17,7 +17,7 @@ https://htmlpreview.github.io/?https://raw.githubusercontent.com/568275597/gsc-c
 | 文件 | 适用站点 | 说明 |
 |---|---|---|
 | `wa-translate.user.js` | web.whatsapp.com | WA 双向翻译：收消息译中文，发送前译外文；面板配语言/代理/锁定说法；Key 本地保存 |
-| `maplerelay-text-tool.user.js` | maplerelay.com | 枫叶后台：解除 disable-devtool 反调试（F12/右键可用）；输数字列出页面所有出现位置，点哪条改哪条；数字边界匹配（44 不误伤 144 / 44.1 / 34.35）；规则存本地 |
+| `maplerelay-text-tool.user.js` | maplerelay.com | 枫叶后台：解除 disable-devtool 反调试（F12/右键可用）；常用金额一键套用（1199.99→99.99，每条带备注）；也可输数字列出所有出现位置逐条改；数字边界匹配；规则存本地 |
 | `dayu-gsc-cf-translate.user.js` | search.google.com / *.dash.cloudflare.com | 后台语言助手：GSC 用 `hl=zh-CN` 参数切换官方中文/原文（状态本地记忆）；Cloudflare 一键跳转 Profile 语言页并定位下拉；不做词典替换 |
 | `github-chinese.user.js` | github.com / gist / status / skills | 第三方开源（GPL-3.0，原作者 沙漠之子 maboloshi）；词库与更新走 greasyfork 源，本仓库仅备份 |
 | `gemini-translate.user.js` | gemini.google.com / designer.microsoft.com | AI中文化插件：Gemini + Microsoft Designer 菜单/按钮/提示中文化；按站点拉 `gemini-dict.json` / `designer-dict.json`；默认关闭，按钮切换 |
@@ -37,10 +37,17 @@ https://htmlpreview.github.io/?https://raw.githubusercontent.com/568275597/gsc-c
 
 ## 枫叶后台文字替换用法
 
-1. 装好后打开 maplerelay.com，左下角出现「改数字」按钮。
-2. 面板里输入要改的数字（44 / 44.1 / 34.3）→「查找」，列出页面所有含它的位置，带前后文。
-3. 鼠标悬停某条，页面会红框高亮并滚到该位置；点「改这条」填新值，只改这一处。
-4. 「全部替换」把页面上所有同值一次改掉；「清空规则」还原并刷新。
+**常用金额（一键）**：面板顶部「常用金额」区，每条显示 `原文 → 改成`，下面一行是这个金额的备注；点「套用」立刻改到页面上并保存。备注点「改备注」可自己写（如"1100 元档套餐"）。要加新金额，改脚本头部 `PRESET` 数组一行即可：
+
+```js
+{ from: '599.99', to: '59.99', note: '半年付' },
+```
+
+**临时改某个数字（逐条）**：
+
+1. 面板里输入要改的数字（44 / 44.1 / 34.3）→「查找」，列出页面所有含它的位置，带前后文。
+2. 鼠标悬停某条，页面会红框高亮并滚到该位置；点「改这条」填新值，只改这一处。
+3. 「全部替换」把页面上所有同值一次改掉；「清空规则」还原并刷新。
 
 匹配规则：
 
