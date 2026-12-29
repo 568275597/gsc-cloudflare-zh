@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         网页内容修改
 // @namespace    https://github.com/568275597
-// @version      1.5.0
-// @description  在你自己添加的网站上改文字和数字：设置页表格填「查找内容 / 修改内容 / 备注」，保存即时生效；顺带解除部分站点的反调试（F12 可用）。默认只对 maplerelay.com 生效，其它网站请在设置页「适用网站」里自己加
+// @version      1.5.1
+// @description  在你自己添加的网站上改文字和数字：设置页表格填「查找内容 / 修改内容 / 备注」，保存即时生效；下拉框（select）里的选项文字也能搜到、能改。顺带解除部分站点的反调试（F12 可用）。默认只对 maplerelay.com 生效，其它网站请在设置页「适用网站」里自己加
 // @author       dayu
 // @match        *://*/*
 // @run-at       document-start
@@ -190,7 +190,7 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
   if (!presetNotes || typeof presetNotes !== 'object') presetNotes = {};
 
   const escapeReg = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const SKIP_TAGS = /^(SCRIPT|STYLE|NOSCRIPT|TEXTAREA|INPUT|CODE|PRE|OPTION)$/;
+  const SKIP_TAGS = /^(SCRIPT|STYLE|NOSCRIPT|TEXTAREA|INPUT|CODE|PRE)$/;
 
 
   function buildMatcher(rule) {
@@ -696,7 +696,7 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
     });
 
     if (!lastResults.length) {
-      box.appendChild(el('div', 'hint', '页面上没找到「' + q + '」。如果数字带单位连在一起（如 44GB），就输入完整串试试；也可能在 svg/图片里，脚本改不到。'));
+      box.appendChild(el('div', 'hint', '页面上没找到「' + q + '」。如果数字带单位连在一起（如 44GB），就输入完整串试试；也可能在 svg/图片、或数值是页面 JS 现算的（脚本改不到）。下拉框里的选项文字是可以搜到的，刷新前先把下拉展开一次试试。'));
       return;
     }
 
@@ -722,6 +722,9 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
 
       const meta = el('div', 'meta');
       meta.appendChild(el('span', null, '#' + (i + 1) + ' ' + item.parent.tagName.toLowerCase()));
+      if (item.parent.closest && item.parent.closest('option, select')) {
+        meta.appendChild(el('span', 'go', '下拉项（改的是选项文字）'));
+      }
       meta.appendChild(el('span', 'go', '改这条 →'));
 
       hit.appendChild(txt);
