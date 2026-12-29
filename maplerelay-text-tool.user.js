@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         枫叶后台：反调试解除 + 文字替换面板
 // @namespace    https://github.com/568275597
-// @version      1.1.0
-// @description  解除 maplerelay.com 的 disable-devtool 反调试（F12 / 右键可用）；自建替换规则面板，改数字按边界匹配，44 不会误伤 144 / 44.1 / 34.3
+// @version      1.2.0
+// @description  解除 maplerelay.com 的 disable-devtool 反调试（F12 / 右键可用）；输数字自动列出页面所有出现位置，点一条即可改（数字按边界匹配，44 不误伤 144 / 44.1）
 // @author       dayu
 // @match        https://maplerelay.com/*
 // @match        https://*.maplerelay.com/*
@@ -15,15 +15,14 @@
 
 /* ============================================================
  * 第一部分：反调试旁路（必须 document-start）
- * 站点首页 JS 里 r()({interval:1000,detectors:[1,2,3,4,5,7]}) 即 disable-devtool，
- * 探测到控制台打开后就：window.open('','_self') 刷白 → window.close() → history.back()
- * → 500ms 后 location.href 跳到 theajack.github.io/disable-devtool/404.html
- * 这里三重拦截：掐断检测定时器 + 无效化自毁动作 + 糊掉尺寸判定
+ * 站点首页 JS: r()({interval:1000,detectors:[1,2,3,4,5,7]}) 即 disable-devtool，
+ * 探测到控制台打开后：window.open('','_self') 刷白 → close() → history.back()
+ * → 500ms 后跳 theajack.github.io/disable-devtool/404.html
  * ============================================================ */
 (function antiDebug() {
   'use strict';
 
-  // 1) 掐断检测主循环：该库 setInterval 回调源码里含 isSuspend 判断，特征唯一
+  // 1) 掐断检测主循环（该库 setInterval 回调源码含 isSuspend，特征唯一）
   try {
     var rawSetInterval = window.setInterval;
     window.setInterval = function (fn, delay) {
@@ -34,7 +33,7 @@
     };
   } catch (e) {}
 
-  // 2) 兜底：自毁动作无效化
+  // 2) 自毁动作无效化
   try {
     var rawOpen = window.open;
     window.open = function (url, name) {
@@ -44,7 +43,7 @@
   } catch (e) {}
   try { window.close = function () {}; } catch (e) {}
 
-  // 3) 兜底：拦住跳 404 页的 setTimeout（回调源码含该域名）
+  // 3) 拦住跳 404 页的 setTimeout
   try {
     var rawSetTimeout = window.setTimeout;
     window.setTimeout = function (fn, delay) {
@@ -55,32 +54,28 @@
     };
   } catch (e) {}
 
-  // 4) 兜底：尺寸型检测（outer - inner > 200）失效
+  // 4) 尺寸型检测失效
   try {
-    Object.defineProperty(window, 'outerWidth', {
-      configurable: true,
-      get: function () { return window.innerWidth; }
-    });
-    Object.defineProperty(window, 'outerHeight', {
-      configurable: true,
-      get: function () { return window.innerHeight; }
-    });
+    Object.defineProperty(window, 'outerWidth', { configurable: true, get: () => window.innerWidth });
+    Object.defineProperty(window, 'outerHeight', { configurable: true, get: () => window.innerHeight });
   } catch (e) {}
 })();
 
 /* ============================================================
- * 第二部分：文字替换 + 规则面板
- * 匹配规则：
- *   1. 纯数字/小数（44、44.1、34.3）→ 按"数字边界"匹配，
- *      前后不能紧邻数字或小数点，所以 44 不会命中 144 / 44.1 / 34.35
- *   2. 其他文字 → 按"包含"匹配（整段替换可选）
- *   3. 勾了"整段"→ 仅当这个文本节点整段等于原文时才换
- * 规则保存在油猴本地，面板里随时增删改
+ * 第二部分：找位置 + 替换
+ * 使用流程：
+ *   1. 面板里输入要改的数字（44 / 44.1 / 34.3），点「查找」
+ *   2. 列出页面所有含它的位置（带前后文），鼠标悬停会在页面上高亮
+ *   3. 点某一条 → 输入新值 → 只改这一处，规则存本地
+ * 规则三种粒度：
+ *   - 定位改：只改搜索时选中的那个元素内部（CSS 路径锁定）
+ *   - 全局改：页面上所有同值一起改（一键"全部替换"时用）
+ *   - 数字边界：44 不会命中 144 / 44.1 / 34.35
  * ============================================================ */
 (function textTool() {
   'use strict';
 
-  const STORE_KEY = 'maple_text_rules_v2';
+  const STORE_KEY = 'maple_text_rules_v3';
   const NUM_RE = /^-?\d+(?:\.\d+)?$/;
 
   /* ---------- 存储 ---------- */
@@ -96,229 +91,334 @@
   let rules = gmGet(STORE_KEY, []);
   if (!Array.isArray(rules)) rules = [];
 
-  /* ---------- 替换引擎 ---------- */
   const escapeReg = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const SKIP_TAGS = /^(SCRIPT|STYLE|NOSCRIPT|TEXTAREA|INPUT|CODE|PRE|OPTION)$/;
+
 
   function buildMatcher(rule) {
-    const from = String(rule.from);
-    if (rule.whole) {
-      return { whole: true, text: from.trim(), to: rule.to };
-    }
+    const from = String(rule.from == null ? '' : rule.from);
+    if (!from.length) return null;
+    if (rule.whole) return { whole: true, text: from.trim(), to: rule.to };
     if (NUM_RE.test(from.trim())) {
-      // 数字边界：前后不可紧邻数字或小数点
       return { re: new RegExp('(?<![\\d.])' + escapeReg(from.trim()) + '(?![\\d.])', 'g'), to: rule.to };
     }
     return { re: new RegExp(escapeReg(from), 'g'), to: rule.to };
   }
 
-  const matchers = [];
-  let gen = 0;                    // 规则代次：保存后自增，让旧节点的缓存失效
-  const nodeStamp = new WeakMap(); // {val, gen}：避免 44→144 这类自匹配死循环
-
-  function rebuildMatchers() {
-    matchers.length = 0;
-    rules.forEach(r => {
-      if (r && String(r.from).length) matchers.push(buildMatcher(r));
-    });
-  }
-
-  const SKIP_TAGS = /^(SCRIPT|STYLE|NOSCRIPT|TEXTAREA|INPUT|CODE|PRE|OPTION)$/;
-
-  function applyTextRules(root) {
-    if (!matchers.length || !root) return;
+  function walkTextNodes(root) {
+    const out = [];
+    if (!root) return out;
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
       acceptNode(node) {
         if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
         const p = node.parentElement;
         if (!p || SKIP_TAGS.test(p.tagName)) return NodeFilter.FILTER_REJECT;
+        // 排除脚本自己的面板与按钮，避免搜到自己写的提示文字
+        if (p.closest && p.closest('#maple-panel, #maple-btn')) return NodeFilter.FILTER_REJECT;
         return NodeFilter.FILTER_ACCEPT;
       }
     });
-    const list = [];
-    while (walker.nextNode()) list.push(walker.currentNode);
+    while (walker.nextNode()) out.push(walker.currentNode);
+    return out;
+  }
 
-    list.forEach(node => {
-      const cur = node.nodeValue;
-      const snap = nodeStamp.get(node);
-      if (snap && snap.val === cur && snap.gen === gen) return;
-      let v = cur;
-      for (const m of matchers) {
+  // 给元素生成一条尽量稳定的 CSS 路径
+  function buildSelector(el) {
+    if (!el || el.nodeType !== 1) return '';
+    const parts = [];
+    let cur = el;
+    let depth = 0;
+    while (cur && cur.nodeType === 1 && cur !== document.body && depth < 6) {
+      let part = cur.tagName.toLowerCase();
+      const cls = (cur.className && typeof cur.className === 'string')
+        ? cur.className.trim().split(/\s+/).filter(c => c && !/^(active|hover|focus|on)$/.test(c)).slice(0, 2)
+        : [];
+      if (cur.id) {
+        part = '#' + cur.id;
+        parts.unshift(part);
+        break;
+      }
+      if (cls.length) part += '.' + cls.join('.');
+      const parent = cur.parentElement;
+      if (parent) {
+        const sameTag = [...parent.children].filter(c => c.tagName === cur.tagName);
+        if (sameTag.length > 1) part += ':nth-of-type(' + (sameTag.indexOf(cur) + 1) + ')';
+      }
+      parts.unshift(part);
+      cur = parent;
+      depth++;
+    }
+    const sel = parts.join(' > ');
+    try {
+      return document.querySelectorAll(sel).length ? sel : '';
+    } catch (e) {
+      return '';
+    }
+  }
+
+  // 已处理节点登记（按规则序号），防止 44→144 之类自匹配死循环
+  const done = new WeakMap();
+
+  function applyRule(rule, idx) {
+    const m = buildMatcher(rule);
+    if (!m) return;
+
+    let roots = [];
+    if (rule.sel) {
+      try { roots = [...document.querySelectorAll(rule.sel)]; } catch (e) { roots = []; }
+    }
+    if (!roots.length) roots = [document.body];
+
+    roots.forEach(root => {
+      walkTextNodes(root).forEach(node => {
+        let set = done.get(node);
+        if (!set) { set = new Set(); done.set(node, set); }
+        if (set.has(idx)) return;
+
+        const cur = node.nodeValue;
+        let v = cur;
         if (m.whole) {
           if (v.trim() === m.text) v = m.to;
-        } else if (m.re) {
+        } else {
           m.re.lastIndex = 0;
           if (m.re.test(v)) {
             m.re.lastIndex = 0;
             v = v.replace(m.re, m.to);
           }
         }
-      }
-      nodeStamp.set(node, { val: v, gen: gen });
-      if (v !== cur) node.nodeValue = v;
+        if (v !== cur) node.nodeValue = v;
+        set.add(idx);
+      });
     });
   }
 
-  function applyAll() {
-    applyTextRules(document.body);
+  function processRules() {
+    rules.forEach((r, i) => applyRule(r, i));
   }
 
-  /* ---------- UI：悬浮按钮 + 规则面板 + 点选拾取 ---------- */
+  /* ---------- UI ---------- */
   const CSS = `
-  #maple-tool-btn{position:fixed;left:12px;bottom:12px;z-index:2147483647;padding:7px 12px;border-radius:8px;
+  #maple-btn{position:fixed;left:12px;bottom:12px;z-index:2147483647;padding:7px 12px;border-radius:8px;
     font-size:12px;line-height:1.2;background:#1877f2;color:#fff;cursor:pointer;user-select:none;
     box-shadow:0 2px 10px rgba(0,0,0,.25);font-family:system-ui,-apple-system,"Microsoft YaHei",sans-serif}
-  #maple-tool-btn.on{background:#e02424}
-  #maple-panel{position:fixed;right:16px;bottom:16px;width:430px;max-height:72vh;display:none;z-index:2147483647;
+  #maple-panel{position:fixed;right:16px;bottom:16px;width:460px;max-height:76vh;display:none;z-index:2147483647;
     background:#fff;color:#1a1a1a;border-radius:12px;box-shadow:0 8px 40px rgba(0,0,0,.28);
     font-family:system-ui,-apple-system,"Microsoft YaHei",sans-serif;font-size:13px;overflow:hidden}
   #maple-panel.show{display:flex;flex-direction:column}
-  #maple-panel .hd{padding:12px 14px;border-bottom:1px solid #eee;font-weight:600;font-size:14px;
+  #maple-panel .hd{padding:11px 14px;border-bottom:1px solid #eee;font-weight:600;font-size:14px;
     display:flex;justify-content:space-between;align-items:center;background:#fafafa}
   #maple-panel .hd .x{cursor:pointer;color:#888;font-size:18px;line-height:1;padding:0 4px}
-  #maple-panel .tip{padding:8px 14px;color:#666;font-size:11.5px;line-height:1.6;background:#f6f9ff;border-bottom:1px solid #eee}
+  #maple-panel .tip{padding:8px 14px;color:#5b6570;font-size:11.5px;line-height:1.6;background:#f6f9ff;border-bottom:1px solid #eee}
+  #maple-panel .srch{padding:10px 14px;border-bottom:1px solid #eee;display:flex;gap:6px}
+  #maple-panel .srch input{flex:1;padding:7px 9px;border:1px solid #d9d9d9;border-radius:7px;font-size:13px;outline:none}
+  #maple-panel .srch input:focus{border-color:#1877f2}
   #maple-panel .body{padding:10px 14px;overflow:auto;flex:1}
-  #maple-panel .row{display:flex;gap:6px;align-items:center;margin-bottom:8px}
-  #maple-panel input[type=text]{flex:1;min-width:0;padding:6px 8px;border:1px solid #d9d9d9;border-radius:6px;font-size:12.5px;outline:none}
-  #maple-panel input[type=text]:focus{border-color:#1877f2}
-  #maple-panel .arrow{color:#999;flex:0 0 auto}
-  #maple-panel label.chk{flex:0 0 auto;font-size:11px;color:#666;display:flex;align-items:center;gap:3px;white-space:nowrap}
-  #maple-panel .del{flex:0 0 auto;cursor:pointer;color:#c00;font-size:15px;padding:0 4px}
+  #maple-panel .hint{color:#8a929b;font-size:12px;text-align:center;padding:18px 0}
+  #maple-panel .hit{border:1px solid #e8ebef;border-radius:8px;padding:8px 10px;margin-bottom:7px;cursor:pointer;background:#fff}
+  #maple-panel .hit:hover{border-color:#1877f2;background:#f5f9ff}
+  #maple-panel .hit .txt{font-size:12.5px;line-height:1.5;word-break:break-all;color:#1a1a1a}
+  #maple-panel .hit .txt b{background:#fff3bf;color:#c00;font-weight:600}
+  #maple-panel .hit .meta{font-size:11px;color:#9099a3;margin-top:3px;display:flex;justify-content:space-between;gap:8px}
+  #maple-panel .hit .meta .go{color:#1877f2}
+  #maple-panel .sec{font-size:11.5px;color:#8a929b;margin:12px 0 6px;display:flex;justify-content:space-between;align-items:center}
+  #maple-panel .row{display:flex;gap:6px;align-items:center;margin-bottom:6px;font-size:12px}
+  #maple-panel .row .frm{flex:1;min-width:0;color:#555;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #maple-panel .row .to{flex:1;min-width:0;color:#1877f2;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  #maple-panel .row .tag{font-size:10px;color:#8a929b;background:#f0f2f5;border-radius:4px;padding:1px 5px;white-space:nowrap}
+  #maple-panel .row .del{color:#c00;cursor:pointer;font-size:15px;padding:0 3px}
   #maple-panel .ft{padding:10px 14px;border-top:1px solid #eee;display:flex;gap:8px;background:#fafafa}
   #maple-panel button{border:0;border-radius:7px;padding:7px 12px;font-size:12.5px;cursor:pointer;font-family:inherit}
   #maple-panel .primary{background:#1877f2;color:#fff}
   #maple-panel .ghost{background:#eef1f6;color:#333}
-  #maple-panel .pick{background:#fff0f0;color:#c00}
-  #maple-panel .empty{color:#999;font-size:12px;padding:14px 0;text-align:center}
-  .maple-pick-hl{outline:2px solid #e02424 !important}
+  .maple-hl{outline:2px solid #e02424 !important;outline-offset:1px}
   `;
 
-  let pickMode = false;
-  let hoverEl = null;
+  let lastResults = [];
+  let hlEl = null;
 
-  function el(tag, cls, text) {
+  const el = (tag, cls, text) => {
     const n = document.createElement(tag);
     if (cls) n.className = cls;
     if (text != null) n.textContent = text;
     return n;
-  }
+  };
 
   function toast(msg) {
     const t = el('div', null, msg);
     Object.assign(t.style, {
-      position: 'fixed', left: '50%', bottom: '78px', transform: 'translateX(-50%)',
+      position: 'fixed', left: '50%', bottom: '80px', transform: 'translateX(-50%)',
       zIndex: '2147483647', padding: '8px 14px', borderRadius: '8px', fontSize: '13px',
       background: 'rgba(0,0,0,.82)', color: '#fff', pointerEvents: 'none',
       fontFamily: 'system-ui,"Microsoft YaHei",sans-serif'
     });
     document.body.appendChild(t);
-    setTimeout(() => t.remove(), 2600);
+    setTimeout(() => t.remove(), 2400);
   }
 
-  function renderRows() {
-    const body = document.getElementById('maple-rows');
-    if (!body) return;
-    body.innerHTML = '';
-    if (!rules.length) {
-      body.appendChild(el('div', 'empty', '还没有规则。点下方「＋ 添加一行」或「点页面拾取」。'));
+  /* ---------- 搜索 ---------- */
+  function search(key) {
+    const q = String(key || '').trim();
+    const box = document.getElementById('maple-results');
+    if (!box) return;
+    box.innerHTML = '';
+    lastResults = [];
+
+    if (!q) {
+      box.appendChild(el('div', 'hint', '输入要修改的数字，例如 44 / 44.1 / 34.3，点「查找」'));
+      return;
     }
-    rules.forEach((r, i) => {
-      const row = el('div', 'row');
-      const inFrom = el('input');
-      inFrom.type = 'text';
-      inFrom.placeholder = '原文（如 44 ）';
-      inFrom.value = r.from || '';
-      inFrom.oninput = () => { rules[i].from = inFrom.value; };
 
-      const inTo = el('input');
-      inTo.type = 'text';
-      inTo.placeholder = '改成';
-      inTo.value = r.to == null ? '' : r.to;
-      inTo.oninput = () => { rules[i].to = inTo.value; };
+    const isNum = NUM_RE.test(q);
+    const re = isNum
+      ? new RegExp('(?<![\\d.])' + escapeReg(q) + '(?![\\d.])')
+      : new RegExp(escapeReg(q));
 
-      const chk = el('label', 'chk');
-      const cb = document.createElement('input');
-      cb.type = 'checkbox';
-      cb.checked = !!r.whole;
-      cb.onchange = () => { rules[i].whole = cb.checked; };
-      chk.appendChild(cb);
-      chk.appendChild(document.createTextNode('整段'));
+    const seen = new Set();
+    walkTextNodes(document.body).forEach(node => {
+      const text = node.nodeValue;
+      if (!re.test(text)) return;
+      const parent = node.parentElement;
+      if (!parent) return;
+      const psel = buildSelector(parent);
+      const dedupeKey = psel + '||' + text.trim().slice(0, 60);
+      if (seen.has(dedupeKey)) return;
+      seen.add(dedupeKey);
+      lastResults.push({ node, text, parent, sel: psel });
+    });
 
-      const del = el('span', 'del', '×');
-      del.title = '删除这条';
-      del.onclick = () => { rules.splice(i, 1); renderRows(); };
+    if (!lastResults.length) {
+      box.appendChild(el('div', 'hint', '页面上没找到「' + q + '」。如果数字带单位连在一起（如 44GB），就输入完整串试试；也可能在 svg/图片里，脚本改不到。'));
+      return;
+    }
 
-      row.appendChild(inFrom);
-      row.appendChild(el('span', 'arrow', '→'));
-      row.appendChild(inTo);
-      row.appendChild(chk);
-      row.appendChild(del);
-      body.appendChild(row);
+    box.appendChild(el('div', 'sec', '找到 ' + lastResults.length + ' 处（点一条就改这一处）'));
+
+    lastResults.slice(0, 60).forEach((item, i) => {
+      const hit = el('div', 'hit');
+
+      const txt = el('div', 'txt');
+      const t = item.text;
+      const m = t.match(re);
+      if (m) {
+        const idx = m.index;
+        const s = Math.max(0, idx - 16);
+        const e = Math.min(t.length, idx + m[0].length + 16);
+        txt.appendChild(document.createTextNode((s > 0 ? '…' : '') + t.slice(s, idx)));
+        const b = el('b', null, m[0]);
+        txt.appendChild(b);
+        txt.appendChild(document.createTextNode(t.slice(idx + m[0].length, e) + (e < t.length ? '…' : '')));
+      } else {
+        txt.textContent = t.slice(0, 60);
+      }
+
+      const meta = el('div', 'meta');
+      meta.appendChild(el('span', null, '#' + (i + 1) + ' ' + item.parent.tagName.toLowerCase()));
+      meta.appendChild(el('span', 'go', '改这条 →'));
+
+      hit.appendChild(txt);
+      hit.appendChild(meta);
+
+      hit.addEventListener('mouseenter', () => {
+        if (hlEl) hlEl.classList.remove('maple-hl');
+        hlEl = item.parent;
+        if (hlEl && hlEl.isConnected) {
+          hlEl.classList.add('maple-hl');
+          try {
+            const r = hlEl.getBoundingClientRect();
+            if (r.top < 0 || r.bottom > window.innerHeight) hlEl.scrollIntoView({ block: 'center' });
+          } catch (e) {}
+        }
+      });
+      hit.addEventListener('mouseleave', () => {
+        if (hlEl) hlEl.classList.remove('maple-hl');
+        hlEl = null;
+      });
+      hit.addEventListener('click', () => {
+        if (hlEl) { hlEl.classList.remove('maple-hl'); hlEl = null; }
+        hit.style.outline = '2px solid #1877f2';
+        changeOne(item, q);
+      });
+
+      box.appendChild(hit);
     });
   }
 
+  function changeOne(item, key) {
+    const cur = item.text;
+    const next = prompt('把这一处的「' + key + '」改成：\n\n当前整段文字：' + cur.slice(0, 100), '');
+    if (next === null || next.trim() === '') return;
+
+    // 只改这一处：锁定父元素路径，若路径不稳定则退化为全局同值替换
+    const rule = {
+      from: key,
+      to: next.trim(),
+      whole: false,
+      sel: item.sel || ''
+    };
+    rules.push(rule);
+    gmSet(STORE_KEY, rules);
+    applyRule(rule, rules.length - 1);
+
+    // 若锁定失败（页面上没出现新值），退回全局替换并提示
+    if (!item.sel) {
+      toast('该元素路径不稳定，已按全局同值替换');
+    } else {
+      toast('只改了这一处，已保存');
+    }
+    renderRules();
+    search(key);
+  }
+
+  function changeAll(key) {
+    const next = prompt('把页面上所有「' + key + '」统一改成：', '');
+    if (next === null || next.trim() === '') return;
+    const rule = { from: key, to: next.trim(), whole: false, sel: '' };
+    rules.push(rule);
+    gmSet(STORE_KEY, rules);
+    applyRule(rule, rules.length - 1);
+    toast('全部替换完成，已保存');
+    renderRules();
+    search(key);
+  }
+
+  /* ---------- 规则区 ---------- */
+  function renderRules() {
+    const box = document.getElementById('maple-rules');
+    if (!box) return;
+    box.innerHTML = '';
+    const head = el('div', 'sec');
+    head.appendChild(el('span', null, '已保存规则（' + rules.length + '）'));
+    box.appendChild(head);
+
+    if (!rules.length) {
+      box.appendChild(el('div', 'hint', '暂无规则'));
+      return;
+    }
+
+    rules.forEach((r, i) => {
+      const row = el('div', 'row');
+      row.appendChild(el('span', 'frm', String(r.from)));
+      row.appendChild(el('span', null, '→'));
+      row.appendChild(el('span', 'to', String(r.to)));
+      row.appendChild(el('span', 'tag', r.sel ? '定位' : '全局'));
+      const del = el('span', 'del', '×');
+      del.title = '删除这条规则';
+      del.onclick = () => {
+        rules.splice(i, 1);
+        gmSet(STORE_KEY, rules);
+        location.reload();
+      };
+      row.appendChild(del);
+      box.appendChild(row);
+    });
+  }
+
+  /* ---------- 面板 ---------- */
   function openPanel(show) {
     const p = document.getElementById('maple-panel');
     if (!p) return;
     p.classList.toggle('show', show !== false);
-    if (show !== false) renderRows();
-  }
-
-  function saveAndApply() {
-    rules = rules.filter(r => String(r.from || '').trim().length > 0);
-    gmSet(STORE_KEY, rules);
-    rebuildMatchers();
-    gen++;          // 让所有节点缓存失效，按新规则重扫一遍
-    applyAll();
-    toast('已保存 ' + rules.length + ' 条规则，刷新后仍生效');
-  }
-
-  function setPick(on) {
-    pickMode = on;
-    const btn = document.getElementById('maple-tool-btn');
-    if (btn) {
-      btn.textContent = on ? '点文字…（Esc 退出）' : '文字替换';
-      btn.classList.toggle('on', on);
-    }
-    document.body.style.cursor = on ? 'crosshair' : '';
-    if (!on && hoverEl) { hoverEl.classList.remove('maple-pick-hl'); hoverEl = null; }
-    if (on) openPanel(false);
-  }
-
-  function onMove(e) {
-    if (!pickMode) return;
-    const t = e.target;
-    if (!t || t === hoverEl) return;
-    if (hoverEl) hoverEl.classList.remove('maple-pick-hl');
-    hoverEl = t;
-    t.classList.add('maple-pick-hl');
-  }
-
-  function onClick(e) {
-    if (!pickMode) return;
-    if (e.target.id === 'maple-tool-btn') return;
-    e.preventDefault();
-    e.stopPropagation();
-
-    const target = e.target;
-    const picked = (target.innerText || '').trim();
-    if (!picked) { toast('这块没有文字，换个元素点'); return; }
-    setPick(false);
-
-    rules.push({ from: picked, to: '' });
-    gmSet(STORE_KEY, rules);
-    openPanel(true);
-    renderRows();
-    const rows = document.querySelectorAll('#maple-rows .row');
-    const last = rows[rows.length - 1];
-    if (last) {
-      const toInput = last.querySelectorAll('input[type=text]')[1];
-      if (toInput) toInput.focus();
-    }
-    toast('已抓取原文，在右侧面板填「改成」后保存');
-  }
-
-  function onKey(e) {
-    if (e.key === 'Escape' && pickMode) setPick(false);
+    if (show !== false) { renderRules(); }
   }
 
   function initUI() {
@@ -326,8 +426,8 @@
     style.textContent = CSS;
     document.head.appendChild(style);
 
-    const btn = el('div', null, '文字替换');
-    btn.id = 'maple-tool-btn';
+    const btn = el('div', null, '改数字');
+    btn.id = 'maple-btn';
     btn.dataset.drag = '0';
     document.body.appendChild(btn);
     btn.addEventListener('mousemove', (e) => {
@@ -344,64 +444,73 @@
     panel.id = 'maple-panel';
 
     const hd = el('div', 'hd');
-    hd.appendChild(el('span', null, '文字替换规则'));
+    hd.appendChild(el('span', null, '文字替换'));
     const x = el('span', 'x', '×');
     x.onclick = () => openPanel(false);
     hd.appendChild(x);
     panel.appendChild(hd);
 
     panel.appendChild(el('div', 'tip',
-      '数字按边界匹配：改 44 不会动到 144、44.1、34.35。勾「整段」= 该文本整段等于原文才替换。规则存本地，刷新仍生效。'));
+      '第 1 步：输入要改的数字 →「查找」。第 2 步：在结果里点那一条（悬停会在页面高亮）→ 填新值。数字按边界匹配，改 44 不影响 144 / 44.1。'));
+
+    const srch = el('div', 'srch');
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.id = 'maple-input';
+    input.placeholder = '要改的数字，如 44 或 44.1';
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') search(input.value); });
+    const findBtn = el('button', 'primary', '查找');
+    findBtn.onclick = () => search(input.value);
+    srch.appendChild(input);
+    srch.appendChild(findBtn);
+    panel.appendChild(srch);
 
     const body = el('div', 'body');
-    body.id = 'maple-rows';
+    const results = el('div');
+    results.id = 'maple-results';
+    results.appendChild(el('div', 'hint', '输入要修改的数字，例如 44 / 44.1 / 34.3，点「查找」'));
+    body.appendChild(results);
+
+    const rulesBox = el('div');
+    rulesBox.id = 'maple-rules';
+    body.appendChild(rulesBox);
     panel.appendChild(body);
 
     const ft = el('div', 'ft');
-    const addBtn = el('button', 'ghost', '＋ 添加一行');
-    addBtn.onclick = () => {
-      rules.push({ from: '', to: '', whole: false });
-      renderRows();
-      const rows = document.querySelectorAll('#maple-rows .row');
-      const last = rows[rows.length - 1];
-      if (last) last.querySelector('input[type=text]').focus();
+    const allBtn = el('button', 'ghost', '全部替换');
+    allBtn.onclick = () => {
+      const v = (document.getElementById('maple-input') || {}).value || '';
+      if (!v.trim()) { toast('先在搜索框输入要改的数字'); return; }
+      changeAll(v.trim());
     };
-    const pickBtn = el('button', 'pick', '点页面拾取');
-    pickBtn.onclick = () => setPick(true);
-    const saveBtn = el('button', 'primary', '保存并应用');
-    saveBtn.onclick = saveAndApply;
-    const clearBtn = el('button', 'ghost', '清空');
+    const clearBtn = el('button', 'ghost', '清空规则');
     clearBtn.onclick = () => {
-      if (!confirm('清空全部规则？（页面会刷新还原原文）')) return;
+      if (!rules.length) { toast('没有规则'); return; }
+      if (!confirm('清空全部替换规则并还原原文？（页面会刷新）')) return;
       rules = [];
       gmSet(STORE_KEY, []);
-      rebuildMatchers();
       location.reload();
     };
-
-    ft.appendChild(addBtn);
-    ft.appendChild(pickBtn);
-    ft.appendChild(saveBtn);
+    ft.appendChild(allBtn);
     ft.appendChild(clearBtn);
     panel.appendChild(ft);
-    document.body.appendChild(panel);
 
-    document.addEventListener('mousemove', onMove, true);
-    document.addEventListener('click', onClick, true);
-    document.addEventListener('keydown', onKey, true);
+    document.body.appendChild(panel);
   }
 
   /* ---------- 启动 ---------- */
   function boot() {
-    rebuildMatchers();
-    applyAll();
+    processRules();
     initUI();
 
-    // Vue 重渲染会覆盖文字：持续复查（防抖）
     let timer = null;
-    new MutationObserver(() => {
+    new MutationObserver((muts) => {
+      // 文本被 Vue 改写过的节点，允许重新套规则
+      muts.forEach(m => {
+        if (m.type === 'characterData' && m.target && done.has(m.target)) done.delete(m.target);
+      });
       if (timer) return;
-      timer = setTimeout(() => { timer = null; applyAll(); }, 120);
+      timer = setTimeout(() => { timer = null; processRules(); }, 120);
     }).observe(document.body, { childList: true, subtree: true, characterData: true });
   }
 
