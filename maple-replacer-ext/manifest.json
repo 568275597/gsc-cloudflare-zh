@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "枫叶后台 · 改数字",
+  "version": "1.0.0",
+  "description": "在设置页填「查找内容 / 修改内容」，自动替换 maplerelay.com 页面上显示的数字与金额；同时解除站点反调试，F12 可正常使用。",
+  "permissions": ["storage"],
+  "host_permissions": ["https://*.maplerelay.com/*"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "options_page": "options.html",
+  "action": {
+    "default_title": "枫叶改数字 · 打开设置"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://*.maplerelay.com/*"],
+      "js": ["page-main.js"],
+      "run_at": "document_start",
+      "world": "MAIN"
+    },
+    {
+      "matches": ["https://*.maplerelay.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_start"
+    }
+  ]
+}

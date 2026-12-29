@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>枫叶后台 · 改数字 设置</title>
+<style>
+  :root{
+    --bg:#f6f7f9; --card:#fff; --line:#e6e8eb; --text:#1c1f23; --muted:#6b7280;
+    --blue:#1877f2; --blue-d:#1567d4; --red:#d93025; --green:#15803d;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font:14px/1.6 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;}
+  .wrap{max-width:860px;margin:0 auto;padding:36px 20px 80px}
+  h1{font-size:22px;margin:0 0 6px;letter-spacing:.2px}
+  .sub{color:var(--muted);font-size:13px;margin-bottom:22px}
+
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 18px 8px;
+    box-shadow:0 1px 2px rgba(16,24,40,.04);margin-bottom:18px}
+  .card-head{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;gap:12px}
+  .card-head h2{font-size:15px;margin:0}
+  .card-head .hint{font-size:12px;color:var(--muted)}
+
+  table{width:100%;border-collapse:separate;border-spacing:0 8px}
+  th{font-size:12px;color:var(--muted);font-weight:500;text-align:left;padding:0 10px 2px}
+  td{background:#fbfcfd;padding:0;vertical-align:middle}
+  td:first-child{border-radius:9px 0 0 9px}
+  td:last-child{border-radius:0 9px 9px 0}
+  tr.row td{border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+  td input[type=text]{
+    width:100%;border:0;background:transparent;padding:10px 12px;font-size:14px;outline:none;
+    font-family:inherit;color:var(--text);
+  }
+  td input[type=text]:focus{background:#fff}
+  td.col-from{width:34%} td.col-to{width:34%} td.col-note{width:26%}
+  td.col-del{width:44px;text-align:center}
+  .del{border:0;background:transparent;cursor:pointer;color:#a0a7b2;font-size:18px;line-height:1;padding:4px 6px;border-radius:6px}
+  .del:hover{color:var(--red);background:#fdecea}
+  .tag{display:inline-block;font-size:10.5px;color:#6b7280;background:#eef1f5;border-radius:5px;
+    padding:1px 6px;margin-left:6px;vertical-align:middle}
+
+  .toolbar{display:flex;gap:10px;flex-wrap:wrap;padding:6px 0 12px}
+  button.btn{border:1px solid var(--line);background:#fff;color:#374151;border-radius:9px;
+    padding:9px 14px;font-size:13px;cursor:pointer;font-family:inherit}
+  button.btn:hover{background:#f3f5f8}
+  button.primary{background:var(--blue);border-color:var(--blue);color:#fff;font-weight:600}
+  button.primary:hover{background:var(--blue-d)}
+  button.danger{color:var(--red)}
+  button.danger:hover{background:#fdecea;border-color:#f5c2bd}
+
+  .switch{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:#374151}
+  .switch input{width:38px;height:22px;appearance:none;background:#d5dae1;border-radius:20px;position:relative;cursor:pointer;transition:.2s;outline:none}
+  .switch input:checked{background:var(--green)}
+  .switch input::after{content:"";position:absolute;top:2px;left:2px;width:18px;height:18px;background:#fff;border-radius:50%;transition:.2s}
+  .switch input:checked::after{left:18px}
+
+  .tips{font-size:12.5px;color:var(--muted);line-height:1.85}
+  .tips code{background:#eef1f5;border-radius:5px;padding:1px 5px;font-size:12px;color:#334155}
+
+  .status{position:fixed;left:50%;bottom:26px;transform:translateX(-50%);background:#1f2937;color:#fff;
+    padding:9px 18px;border-radius:22px;font-size:13px;opacity:0;transition:.25s;pointer-events:none;z-index:9}
+  .status.show{opacity:1}
+  .status.err{background:#b91c1c}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>枫叶后台 · 改数字</h1>
+  <div class="sub">左边填页面上原本显示的内容（查找内容），右边填你想让它显示成什么（修改内容）。保存后回到 maplerelay.com 页面立即生效，不用刷新。</div>
+
+  <div class="card">
+    <div class="card-head">
+      <h2>替换规则</h2>
+      <label class="switch">
+        <input type="checkbox" id="enabled" checked>
+        <span>启用替换</span>
+      </label>
+    </div>
+
+    <table>
+      <thead>
+        <tr>
+          <th class="col-from">查找内容（页面上原样显示）</th>
+          <th class="col-to">修改内容（替换为）</th>
+          <th class="col-note">备注（给自己看）</th>
+          <th class="col-del"></th>
+        </tr>
+      </thead>
+      <tbody id="rows"></tbody>
+    </table>
+
+    <div class="toolbar">
+      <button class="btn" id="add">＋ 添加一行</button>
+      <button class="btn primary" id="save">保存</button>
+      <button class="btn danger" id="clear">清空全部</button>
+      <button class="btn" id="reset">恢复默认</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-head"><h2>怎么填</h2></div>
+    <div class="tips">
+      • <b>纯数字</b>（<code>83.60</code>、<code>44</code>、<code>44.1</code>）按数字边界匹配：改 <code>44</code> 不会动到 <code>144</code>、<code>44.1</code>；改 <code>83.60</code> 不会动到 <code>183.60</code>。<br>
+      • <b>带符号/单位</b>（<code>-¥4.40</code>、<code>44 GB</code>）按整串文字匹配，写全整串最准。<br>
+      • 查找内容要和页面上显示的一模一样（含 <code>¥</code>、<code>-</code>、空格）。<br>
+      • 只改看得见的文字，图表（canvas / svg）里画的数字改不到。<br>
+      • 规则存在本机浏览器里，不上传任何服务器。
+    </div>
+  </div>
+</div>
+
+<div class="status" id="status"></div>
+<script src="options.js"></script>
+</body>
+</html>
