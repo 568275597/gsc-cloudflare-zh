@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         网页内容修改
 // @namespace    https://github.com/568275597
-// @version      1.8.0
+// @version      1.9.0
 // @description  在你自己添加的网站上改文字、数字和图片：设置页表格填规则，保存即时生效；支持区间算式（0.01~0.99 → +1.00）；可把页面图换成别的图（按图片地址替换）；面板里可开「虚拟地址栏」，页面顶部显示一条自己写的网址（只显示用，不是真地址栏）；页面打开即已是改后的内容（不闪原文）。顺带解除部分站点的反调试（F12 可用）。默认只对 maplerelay.com 生效，其它网站请在设置页「适用网站」里自己加
 // @author       dayu
 // @match        *://*/*
@@ -406,10 +406,21 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
     try { return new URL(u, location.href).href; } catch (e) { return u; }
   }
 
+  // 背景图（不是 <img> 的元素）：规则里带 sel 时，按元素路径把 background-image 换掉
+  function applyBgRule(rule, el) {
+    let bg = '';
+    try { bg = getComputedStyle(el).backgroundImage || ''; } catch (e) { return; }
+    if (!bg || bg === 'none') return;
+    const m = bg.match(/url\((['"]?)([^'")]+)\1\)/);
+    if (!m || !m[2]) return;
+    if (!(m[2] === rule.from || absUrl(m[2]) === absUrl(rule.from))) return;
+    el.style.backgroundImage = 'url("' + rule.to + '")';
+  }
+
   function applyImgRules() {
     if (!imgRules.length) return;
     const imgs = document.querySelectorAll('img');
-    if (!imgs.length) return;
+    if (!imgs.length && !imgRules.some(r => r.sel)) return;
     imgs.forEach(img => {
       if (img.closest && img.closest('#maple-btn, #maple-panel, #maple-set')) return;   // 不动脚本自己的图标
       IMG_ATTRS.forEach(attr => {
@@ -445,6 +456,13 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
           }
         }
       });
+    });
+
+    imgRules.forEach(rule => {
+      if (!rule.sel) return;
+      let els = [];
+      try { els = [...document.querySelectorAll(rule.sel)]; } catch (e) { return; }
+      els.forEach(el => applyBgRule(rule, el));
     });
   }
 
@@ -808,10 +826,16 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
       imgRowsEl.querySelector('tr:last-child input').focus();
     });
     root.querySelector('#ms-saveimg').addEventListener('click', () => {
-      const rows = [...imgRowsEl.querySelectorAll('tr')].map(tr => {
+      // 按行回写到 imgList 上（保留背景图规则里的 sel 字段，别被清掉）
+      const trs = [...imgRowsEl.querySelectorAll('tr')];
+      trs.forEach((tr, i) => {
         const ins = tr.querySelectorAll('input');
-        return { from: ins[0].value.trim(), to: ins[1].value.trim(), note: (ins[2] || {}).value || '' };
+        if (!imgList[i]) imgList[i] = { from: '', to: '', note: '' };
+        imgList[i].from = ins[0].value.trim();
+        imgList[i].to = ins[1].value.trim();
+        imgList[i].note = (ins[2] || {}).value || '';
       });
+      const rows = imgList;
       const bad = rows.find(r => (r.from && !r.to) || (!r.from && r.to));
       if (bad) { flash('图片规则要成对填：原图地址和新图地址都要填', true); return; }
       imgList = rows.filter(r => r.from && r.to);
@@ -957,6 +981,18 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
   #maple-panel button{border:0;border-radius:7px;padding:7px 12px;font-size:12.5px;cursor:pointer;font-family:inherit}
   #maple-panel .primary{background:#1877f2;color:#fff}
   #maple-panel .ghost{background:#eef1f6;color:#333}
+  #maple-panel .tabs{display:flex;gap:2px;padding:6px 10px 0;background:#fafafa;border-bottom:1px solid #eee}
+  #maple-panel .tab{font-size:12px;padding:6px 12px;border-radius:8px 8px 0 0;color:#5b6570;cursor:pointer;border:1px solid transparent;border-bottom:0;user-select:none}
+  #maple-panel .tab.on{background:#fff;color:#1877f2;font-weight:600;border-color:#eee}
+  #maple-panel .pane{display:none;flex:1;min-height:0;flex-direction:column;overflow:auto}
+  #maple-panel .pane.on{display:flex}
+  #maple-panel .pane .body{overflow:visible;flex:none}
+  #maple-panel .mini2{font-size:11px;color:#9099a3;line-height:1.6;margin-top:2px}
+  body.maple-picking, body.maple-picking *{cursor:crosshair !important}
+  img.maple-pick{outline:2px dashed #1877f2 !important;outline-offset:1px}
+  #webedit-pick-tip{position:fixed;left:50%;top:14px;transform:translateX(-50%);z-index:2147483647;
+    background:#1877f2;color:#fff;padding:9px 18px;border-radius:999px;font-size:13px;
+    font-family:system-ui,"Microsoft YaHei",sans-serif;box-shadow:0 6px 20px rgba(0,0,0,.25);pointer-events:none}
   #maple-panel .sect{padding:9px 14px 11px;border-bottom:1px solid #eee;background:#fbfcfe;display:flex;flex-direction:column;gap:6px}
   #maple-panel .sect-h{display:flex;justify-content:space-between;align-items:center;font-size:12px;font-weight:600;color:#1a1a1a}
   #maple-panel .sect-h .mini{font-weight:400;font-size:10.5px;color:#9099a3}
@@ -1125,12 +1161,14 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
   }
 
   /* ---------- 图片链接替换（面板里随手加） ---------- */
-  function addImgRule(from, to) {
+  function addImgRule(from, to, sel) {
     const f = String(from || '').trim();
     const t = String(to || '').trim();
     if (!f || !t) { toast('原图地址和新图地址都要填'); return false; }
-    imgRules = imgRules.filter(r => r.from !== f);
-    imgRules.push({ from: f, to: t, note: '' });
+    imgRules = imgRules.filter(r => !(r.from === f && (r.sel || '') === (sel || '')));
+    const rule = { from: f, to: t, note: '' };
+    if (sel) rule.sel = sel;
+    imgRules.push(rule);
     WEBEDIT.saveImgs(imgRules);
     applyImgRules();
     toast('图片已替换，规则已保存');
@@ -1138,31 +1176,73 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
   }
 
   // 点页面上那张图，自动把它的地址填进来（比自己去抓链接靠谱）
+  // 进入选图模式：页面上所有 <img> 先描一圈虚线，鼠标变十字，顶部有提示条，点哪张就取哪张的地址
+  function bgUrlOf(elm) {
+    let cur = elm;
+    for (let i = 0; cur && i < 4; i++, cur = cur.parentElement) {
+      let bg = '';
+      try { bg = getComputedStyle(cur).backgroundImage || ''; } catch (e) { bg = ''; }
+      if (!bg || bg === 'none') continue;
+      const m = bg.match(/url\((['"]?)([^'")]+)\1\)/);
+      if (m && m[2]) return absUrl(m[2]);
+    }
+    return '';
+  }
+
   function pickImage(onPick) {
+    const SKIP = '#maple-btn, #maple-panel, #maple-set, #webedit-bar, #webedit-pick-tip';
     let last = null;
+    const tip = document.createElement('div');
+    tip.id = 'webedit-pick-tip';
+    tip.textContent = '点一下要替换的那张图 · Esc 取消';
+    document.body.appendChild(tip);
+    document.body.classList.add('maple-picking');
+
+    const markAll = () => {
+      document.querySelectorAll('img').forEach(img => {
+        if (img.closest && img.closest(SKIP)) return;
+        img.classList.add('maple-pick');
+      });
+    };
+    markAll();
+
     const over = (e) => {
-      const img = e.target && e.target.closest ? e.target.closest('img') : null;
+      const el2 = e.target;
+      const img = el2 && el2.closest ? el2.closest('img') : null;
       if (last && last !== img) last.classList.remove('maple-hl');
-      if (img) { img.classList.add('maple-hl'); last = img; }
+      if (img && !(img.closest && img.closest(SKIP))) { img.classList.add('maple-hl'); last = img; }
     };
     const click = (e) => {
-      const img = e.target && e.target.closest ? e.target.closest('img') : null;
-      if (!img) return;
+      const t = e.target;
+      if (t && t.closest && t.closest(SKIP)) return;          // 点自己面板不算
+      const img = t && t.closest ? t.closest('img') : null;
+      let url = '';
+      if (img) {
+        url = img.getAttribute('src') || img.getAttribute('data-src') || img.currentSrc || img.src || '';
+      } else if (t) {
+        url = bgUrlOf(t);                                       // 背景图也算
+      }
+      if (!url) { toast('这里不是图片，换一张点'); return; }
       e.preventDefault(); e.stopPropagation();
       clean();
-      onPick(img);
+      onPick({ url: absUrl(url), el: img || t });
     };
     const esc = (e) => { if (e.key === 'Escape') { clean(); toast('已取消选图'); } };
+
     function clean() {
       document.removeEventListener('mouseover', over, true);
       document.removeEventListener('click', click, true);
       document.removeEventListener('keydown', esc, true);
+      document.body.classList.remove('maple-picking');
       if (last) last.classList.remove('maple-hl');
+      document.querySelectorAll('img.maple-pick').forEach(i => i.classList.remove('maple-pick'));
+      tip.remove();
     }
     document.addEventListener('mouseover', over, true);
     document.addEventListener('click', click, true);
     document.addEventListener('keydown', esc, true);
-    toast('点页面上要替换的那张图（Esc 取消）');
+    // 站点异步加载的图，过一会儿再描一遍
+    setTimeout(markAll, 600);
   }
 
   /* ---------- 虚拟地址栏 ---------- */
@@ -1243,14 +1323,35 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
     panel.id = 'maple-panel';
 
     const hd = el('div', 'hd');
-    hd.appendChild(el('span', null, '文字替换'));
+    hd.appendChild(el('span', null, '网页内容修改'));
     const x = el('span', 'x', '×');
     x.onclick = () => openPanel(false);
     hd.appendChild(x);
     panel.appendChild(hd);
 
-    panel.appendChild(el('div', 'tip',
-      '数字：输入要改的数字 →「查找」→ 点结果里那一条填新值（数字按边界匹配，改 44 不影响 144 / 44.1）。'));
+    // 面板高度有限，分两个页签，「改图片」那块不会被挤到看不见
+    const tabs = el('div', 'tabs');
+    const tabNum = el('span', 'tab on', '改数字');
+    const tabImg = el('span', 'tab', '改图片 / 地址栏');
+    tabs.appendChild(tabNum);
+    tabs.appendChild(tabImg);
+    panel.appendChild(tabs);
+
+    const paneNum = el('div', 'pane on');
+    const paneImg = el('div', 'pane');
+
+    function switchTab(toImg) {
+      tabNum.classList.toggle('on', !toImg);
+      tabImg.classList.toggle('on', toImg);
+      paneNum.classList.toggle('on', !toImg);
+      paneImg.classList.toggle('on', toImg);
+    }
+    tabNum.onclick = () => switchTab(false);
+    tabImg.onclick = () => switchTab(true);
+
+    /* ---- 页签一：改数字 ---- */
+    paneNum.appendChild(el('div', 'tip',
+      '输入要改的数字 →「查找」→ 点结果里那一条填新值。数字按边界匹配：改 44 不影响 144 / 44.1。'));
 
     const srch = el('div', 'srch');
     const input = document.createElement('input');
@@ -1262,13 +1363,21 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
     findBtn.onclick = () => search(input.value);
     srch.appendChild(input);
     srch.appendChild(findBtn);
-    panel.appendChild(srch);
+    paneNum.appendChild(srch);
 
-    /* ---- 图片替换 ---- */
+    const body = el('div', 'body');
+    const results = el('div');
+    results.id = 'maple-results';
+    results.appendChild(el('div', 'hint', '输入要修改的数字，例如 44 / 44.1 / 34.3，点「查找」'));
+    body.appendChild(results);
+    paneNum.appendChild(body);
+    panel.appendChild(paneNum);
+
+    /* ---- 页签二：图片替换 ---- */
     const imgSect = el('div', 'sect');
     const imgHd = el('div', 'sect-h');
     imgHd.appendChild(el('span', null, '图片替换'));
-    imgHd.appendChild(el('span', 'mini', '点「选图」直接在页面上点那张图'));
+    imgHd.appendChild(el('span', 'mini', '点「选图」后直接点页面上的图'));
     imgSect.appendChild(imgHd);
 
     const imgFrom = document.createElement('input');
@@ -1278,19 +1387,21 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
 
     const imgTo = document.createElement('input');
     imgTo.type = 'text'; imgTo.id = 'maple-img-to';
-    imgTo.placeholder = '换成这张图（完整地址，http 开头或本地路径）';
+    imgTo.placeholder = '换成这张图：完整地址 http://... 或 ./b.png';
     imgSect.appendChild(imgTo);
 
     const imgBtns = el('div', 'sect-btns');
-    const pickBtn = el('button', 'ghost', '选图');
-    pickBtn.onclick = () => pickImage((img) => {
-      imgFrom.value = absUrl(img.getAttribute('src') || img.currentSrc || img.src || '');
-      imgFrom.title = imgFrom.value;
+    const pickBtn = el('button', 'ghost', '① 选图');
+    let pickSel = '';   // 选中的是背景图时，记下它的元素路径
+    pickBtn.onclick = () => pickImage((p) => {
+      imgFrom.value = p.url;
+      imgFrom.title = p.url;
+      pickSel = (p.el && p.el.tagName !== 'IMG') ? buildSelector(p.el) : '';
       imgTo.focus();
-      toast('已填入这张图的地址，接着填换成哪张');
+      toast(pickSel ? '这是背景图，已记下位置，填新图地址后点保存' : '已填入这张图的地址，接着填换成哪张');
     });
-    const imgSave = el('button', 'primary', '保存替换');
-    imgSave.onclick = () => addImgRule(imgFrom.value, imgTo.value);
+    const imgSave = el('button', 'primary', '② 保存替换');
+    imgSave.onclick = () => { if (addImgRule(imgFrom.value, imgTo.value, pickSel)) pickSel = ''; };
     const imgDel = el('button', 'ghost', '删这条');
     imgDel.onclick = () => {
       const f = imgFrom.value.trim();
@@ -1298,19 +1409,22 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
       const before = imgRules.length;
       imgRules = imgRules.filter(r => r.from !== f);
       WEBEDIT.saveImgs(imgRules);
+      applyImgRules();
       toast(before === imgRules.length ? '没有这条规则' : '已删除（刷新页面恢复原图）');
     };
     imgBtns.appendChild(pickBtn);
     imgBtns.appendChild(imgSave);
     imgBtns.appendChild(imgDel);
     imgSect.appendChild(imgBtns);
-    panel.appendChild(imgSect);
+    imgSect.appendChild(el('div', 'mini2',
+      '选图时会先把页面上所有图片描一圈虚线，鼠标变十字，点哪张取哪张；背景图也能点。Esc 取消。'));
+    paneImg.appendChild(imgSect);
 
-    /* ---- 虚拟地址栏 ---- */
+    /* ---- 页签二：虚拟地址栏 ---- */
     const barSect = el('div', 'sect');
     const barHd = el('div', 'sect-h');
     barHd.appendChild(el('span', null, '虚拟地址栏'));
-    barHd.appendChild(el('span', 'mini', '页面顶部画一条假地址栏，截图用'));
+    barHd.appendChild(el('span', 'mini', '页面顶部画一条假地址栏'));
     barSect.appendChild(barHd);
 
     const barInput = document.createElement('input');
@@ -1327,32 +1441,29 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
     barBtns.appendChild(barOn);
     barBtns.appendChild(barOff);
     barSect.appendChild(barBtns);
-    panel.appendChild(barSect);
+    barSect.appendChild(el('div', 'mini2',
+      '只是页面里画出来的一条，浏览器真地址栏改不了。配合 F11 全屏或 chrome --app 窗口，屏幕上就只剩这一条。'));
+    paneImg.appendChild(barSect);
 
-    const body = el('div', 'body');
-    const results = el('div');
-    results.id = 'maple-results';
-    results.appendChild(el('div', 'hint', '输入要修改的数字，例如 44 / 44.1 / 34.3，点「查找」'));
-    body.appendChild(results);
-    panel.appendChild(body);
+    panel.appendChild(paneImg);
 
     const ft = el('div', 'ft');
     const allBtn = el('button', 'ghost', '全部替换');
     allBtn.onclick = () => {
       const v = (document.getElementById('maple-input') || {}).value || '';
-      if (!v.trim()) { toast('先在搜索框输入要改的数字'); return; }
+      if (!v.trim()) { toast('先在「改数字」里输入要改的数字'); switchTab(false); return; }
       changeAll(v.trim());
-    };
-    const clearBtn = el('button', 'ghost', '清空规则');
-    clearBtn.onclick = () => {
-      if (!rules.length) { toast('没有规则'); return; }
-      if (!confirm('清空全部替换规则并还原原文？（页面会刷新）')) return;
-      rules = [];
-      rules = []; saveRules();
-      location.reload();
     };
     const setBtn = el('button', 'ghost', '设置页');
     setBtn.onclick = () => openSettingsPage();
+    const clearBtn = el('button', 'ghost', '清空规则');
+    clearBtn.onclick = () => {
+      if (!rules.length) { toast('没有规则'); return; }
+      if (!confirm('清空全部文字替换规则并还原原文？（页面会刷新）')) return;
+      rules = [];
+      saveRules();
+      location.reload();
+    };
     ft.appendChild(allBtn);
     ft.appendChild(setBtn);
     ft.appendChild(clearBtn);
