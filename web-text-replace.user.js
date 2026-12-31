@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         网页内容修改
 // @namespace    https://github.com/568275597
-// @version      1.12.0
+// @version      1.13.0
 // @description  在你自己添加的网站上改文字、数字和图片：设置页表格填规则，保存即时生效；支持区间算式（0.01~0.99 → +1.00）；可把页面图换成别的图（按图片地址替换）；面板里可开「虚拟地址栏」，页面顶部显示一条自己写的网址（只显示用，不是真地址栏）；页面打开即已是改后的内容（不闪原文）。顺带解除部分站点的反调试（F12 可用）。默认只对 maplerelay.com 生效，其它网站请在设置页「适用网站」里自己加
 // @author       dayu
 // @match        *://*/*
@@ -30,6 +30,7 @@ var WEBEDIT = (function () {
   var BAR_KEY = 'webedit_bar_v6';
   var SVG_KEY = 'webedit_svgs_v6';
   var BADGE_KEY = 'webedit_badge_v7';
+  var EL_KEY = 'webedit_els_v7';
   var OLD_KEYS = ['maple_rules_v4', 'maple_text_rules_v3'];
   var DEFAULT_SITES = ['maplerelay.com', '*.maplerelay.com'];
   var DEFAULT_RULES = [
@@ -125,6 +126,16 @@ var WEBEDIT = (function () {
   }
   function saveBadge(v) { gSet(BADGE_KEY, { on: !!(v && v.on) }); }
 
+  /* 删元素 / 去跳转规则：{sel, mode: 'hide'|'unlink'|'text', text, note} */
+  function loadEls() {
+    var list = gGet(EL_KEY, null);
+    if (!Array.isArray(list)) list = [];
+    return list.filter(function (r) { return r && String(r.sel || '').trim() && r.mode; });
+  }
+  function saveEls(list) {
+    gSet(EL_KEY, (list || []).filter(function (r) { return r && String(r.sel || '').trim() && r.mode; }));
+  }
+
   /* 虚拟地址栏：{on: true/false, text: 'baidu.com'} */
   function loadBar() {
     var v = gGet(BAR_KEY, null);
@@ -140,12 +151,13 @@ var WEBEDIT = (function () {
 
   return {
     SITES_KEY: SITES_KEY, RULES_KEY: RULES_KEY, NOTE_KEY: NOTE_KEY, ON_KEY: ON_KEY,
-    IMG_KEY: IMG_KEY, BAR_KEY: BAR_KEY, SVG_KEY: SVG_KEY, BADGE_KEY: BADGE_KEY,
+    IMG_KEY: IMG_KEY, BAR_KEY: BAR_KEY, SVG_KEY: SVG_KEY, BADGE_KEY: BADGE_KEY, EL_KEY: EL_KEY,
     gGet: gGet, gSet: gSet,
     loadSites: loadSites, saveSites: saveSites, hostAllowed: hostAllowed, normHost: normHost,
     DEFAULT_RULES: DEFAULT_RULES, loadRules: loadRules, saveRules: saveRules, isOn: isOn, setOn: setOn, applyHere: applyHere,
     loadImgs: loadImgs, saveImgs: saveImgs, loadBar: loadBar, saveBar: saveBar,
-    loadSvgs: loadSvgs, saveSvgs: saveSvgs, loadBadge: loadBadge, saveBadge: saveBadge
+    loadSvgs: loadSvgs, saveSvgs: saveSvgs, loadBadge: loadBadge, saveBadge: saveBadge,
+    loadEls: loadEls, saveEls: saveEls
   };
 })();
 
@@ -231,6 +243,7 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
   let imgRules = WEBEDIT.loadImgs();
   let svgRules = WEBEDIT.loadSvgs();
   let badgeCfg = WEBEDIT.loadBadge();
+  let elRules = WEBEDIT.loadEls();
   let barCfg = WEBEDIT.loadBar();
 
   const escapeReg = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -600,6 +613,56 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
     });
   }
 
+  /* ---------- 删元素 / 去掉跳转 ----------
+     规则：{sel, mode:'hide'|'unlink'|'text', text, note}
+       hide   → 这个元素整块不显示
+       unlink → 外观不动，点了不跳走（链接去掉 href + 点击拦截）
+       text   → 直接把这块文字改成指定内容
+  ------------------------------------------------------------ */
+  function clearElMarks() {
+    try {
+      document.querySelectorAll('[data-we-hidden]').forEach(n => {
+        n.style.removeProperty('display');
+        n.removeAttribute('data-we-hidden');
+      });
+    } catch (e) {}
+  }
+
+  function applyElementRules() {
+    if (!elRules.length) return;
+    clearElMarks();
+    elRules.forEach(rule => {
+      let nodes = [];
+      try { nodes = [...document.querySelectorAll(rule.sel)]; } catch (e) { return; }
+      nodes.forEach(n => {
+        if (!n || n.nodeType !== 1) return;
+        if (n.closest && n.closest('#maple-btn, #maple-panel, #maple-set, #webedit-bar, #webedit-pick-tip')) return;
+
+        if (rule.mode === 'hide') {
+          n.setAttribute('data-we-hidden', '1');
+          n.style.setProperty('display', 'none', 'important');
+          return;
+        }
+        if (rule.mode === 'unlink') {
+          if (n.tagName === 'A') {
+            if (n.hasAttribute('href')) n.removeAttribute('href');
+            n.removeAttribute('target');
+          }
+          if (n.getAttribute('data-we-unlink') !== '1') {
+            n.setAttribute('data-we-unlink', '1');
+            n.style.cursor = 'default';
+            n.addEventListener('click', (ev) => { ev.preventDefault(); ev.stopPropagation(); }, true);
+          }
+          return;
+        }
+        if (rule.mode === 'text' && rule.text != null) {
+          const want = String(rule.text);
+          if (n.textContent !== want) n.textContent = want;
+        }
+      });
+    });
+  }
+
   /* ---------- 虚拟地址栏（页面里画一条假地址栏，只用于显示/截图，不是真地址栏） ---------- */
   const BAR_ID = 'webedit-bar';
 
@@ -630,6 +693,7 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
 
   function processRules() {
     if (enabled === false) return;
+    applyElementRules();
     rules.forEach(r => applyRule(r));
     applyImgRules();
     applySvgRules();
@@ -827,6 +891,25 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
         </div>
         <div class="card">
           <div class="card-head">
+            <h2>删元素 / 去掉跳转</h2>
+            <span class="tips">面板「删元素/链接」页签点选更快</span>
+          </div>
+          <table>
+            <thead><tr>
+              <th class="c-from">元素路径（自动生成）</th>
+              <th class="c-to">动作</th>
+              <th class="c-note">文字（只有「改文字」需要填）</th>
+              <th class="c-del"></th>
+            </tr></thead>
+            <tbody id="ms-els"></tbody>
+          </table>
+          <div class="toolbar">
+            <button class="btn" id="ms-addel">＋ 添加一行</button>
+            <button class="btn primary" id="ms-saveel">保存元素规则</button>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head">
             <h2>适用网站（只在这些网站改内容）</h2>
             <button class="btn" id="ms-addsite">＋ 加入当前网站</button>
           </div>
@@ -850,6 +933,7 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
             • <b>带符号 / 单位</b>（<code>-¥4.40</code>、<code>44 GB</code>）按整串文字匹配，写全整串最准；想保留符号就把修改内容写成 <code>-¥0.00</code>。<br>
             • 查找内容要和页面显示的一模一样（含 <code>¥</code>、<code>-</code>、空格）。<br>
             • 「红色小字」列：勾上这条，改完的价格右上角会显示加了多少钱（<code>$0.03→$1.03</code> 显示 <code>+1</code>，<code>83.60→138.00</code> 显示 <code>+54.4</code>）；不勾就只改数字、不加标记。<br>
+            • 想整块删掉（导航、按钮、价格下方的说明）/ 只让链接点了不跳，用面板「删元素/链接」页签点选，或下面那张「删元素 / 去掉跳转」表。<br>
             • 只改可见文字；canvas 里画的数字改不到；svg 图形（logo/图标）不是文字，用下面「图形替换」那张表改。<br>
             • 规则和网站列表都存在本机篡改猴里，所有网站共用，不上传任何服务器。<br>• 改完刷新页面生效；「启用替换」关掉后刷新页面即恢复原文。
           </div>
@@ -1085,6 +1169,82 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
       flash('图形规则已保存（' + svgList.length + ' 条）');
     });
 
+    /* ---- 删元素 / 去跳转规则 ---- */
+    const elRowsEl = root.querySelector('#ms-els');
+    let elList = WEBEDIT.loadEls().map(r => ({ sel: r.sel, mode: r.mode, text: r.text || '' }));
+
+    function elRow(item) {
+      const tr = document.createElement('tr');
+      const td1 = document.createElement('td');
+      td1.className = 'c-from';
+      const in1 = document.createElement('input');
+      in1.type = 'text'; in1.placeholder = '#nav > ul > li:nth-of-type(2) > a'; in1.value = item.sel || '';
+      in1.addEventListener('input', () => { item.sel = in1.value.trim(); });
+      td1.appendChild(in1);
+
+      const td2 = document.createElement('td');
+      td2.className = 'c-to';
+      const sel2 = document.createElement('select');
+      sel2.style.cssText = 'width:100%;border:0;background:transparent;padding:10px 12px;font-size:14px;outline:none';
+      [['hide', '隐藏这块'], ['unlink', '去掉跳转'], ['text', '改文字']].forEach(([v, label]) => {
+        const o = document.createElement('option');
+        o.value = v; o.textContent = label;
+        if ((item.mode || 'hide') === v) o.selected = true;
+        sel2.appendChild(o);
+      });
+      sel2.addEventListener('change', () => { item.mode = sel2.value; });
+      td2.appendChild(sel2);
+
+      const td3 = document.createElement('td');
+      td3.className = 'c-note';
+      const in3 = document.createElement('input');
+      in3.type = 'text'; in3.placeholder = '改成什么文字，可不填'; in3.value = item.text || '';
+      in3.addEventListener('input', () => { item.text = in3.value; });
+      td3.appendChild(in3);
+
+      const td4 = document.createElement('td');
+      td4.className = 'c-del';
+      const del = document.createElement('button');
+      del.className = 'del'; del.textContent = '×'; del.title = '删除这一行';
+      del.addEventListener('click', () => {
+        const i = elList.indexOf(item);
+        if (i > -1) elList.splice(i, 1);
+        tr.remove();
+      });
+      td4.appendChild(del);
+      tr.appendChild(td1); tr.appendChild(td2); tr.appendChild(td3); tr.appendChild(td4);
+      elRowsEl.appendChild(tr);
+    }
+    function renderEls() { elRowsEl.innerHTML = ''; elList.forEach(elRow); }
+    renderEls();
+
+    root.querySelector('#ms-addel').addEventListener('click', () => {
+      const item = { sel: '', mode: 'hide', text: '' };
+      elList.push(item);
+      elRow(item);
+      elRowsEl.querySelector('tr:last-child input').focus();
+    });
+    root.querySelector('#ms-saveel').addEventListener('click', () => {
+      const trs = [...elRowsEl.querySelectorAll('tr')];
+      trs.forEach((tr, i) => {
+        const ins = tr.querySelectorAll('input');
+        const s2 = tr.querySelector('select');
+        if (!elList[i]) elList[i] = { sel: '', mode: 'hide', text: '' };
+        elList[i].sel = ins[0].value.trim();
+        elList[i].mode = s2 ? s2.value : 'hide';
+        elList[i].text = (ins[1] || {}).value || '';
+      });
+      const bad = elList.find(r => (r.sel && r.mode === 'text' && !String(r.text || '').trim()));
+      if (bad) { flash('「改文字」的那条要把文字填上', true); return; }
+      const keep = elList.filter(r => r.sel);
+      WEBEDIT.saveEls(keep);
+      elRules = WEBEDIT.loadEls();
+      elList = elRules.map(r => ({ sel: r.sel, mode: r.mode, text: r.text || '' }));
+      applyElementRules();
+      renderEls();
+      flash('元素规则已保存（' + elList.length + ' 条）');
+    });
+
     root.querySelector('#ms-save').addEventListener('click', () => persist());
     root.querySelector('#ms-clear').addEventListener('click', () => {
       if (!confirm('清空全部规则？')) return;
@@ -1245,6 +1405,7 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
     outline:none;font-family:ui-monospace,Consolas,monospace;width:100%;box-sizing:border-box;resize:vertical;min-height:52px;color:#333}
   #maple-panel .sect textarea:focus{border-color:#1877f2}
   svg.maple-pick{outline:2px dashed #1877f2 !important;outline-offset:2px}
+  .maple-pick-el{outline:2px solid #1877f2 !important;outline-offset:2px;background-color:rgba(24,119,242,.07) !important}
   .maple-hl-svg{outline:2px solid #e02424 !important;outline-offset:2px}
   #maple-panel .sect input:focus{border-color:#1877f2}
   #maple-panel .sect-btns{display:flex;gap:6px}
@@ -1602,6 +1763,61 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
     setTimeout(markAll, 600);
   }
 
+  /* ---------- 元素的点选与保存（删元素 / 去跳转 / 改文字） ---------- */
+  function addElRule(sel, mode, text) {
+    if (!sel) { toast('先点「① 点选元素」选一个'); return false; }
+    if (mode === 'text' && !String(text || '').trim()) { toast('「改文字」要在输入框里填新文字'); return false; }
+    elRules = elRules.filter(r => !(r.sel === sel && r.mode === mode));
+    const rule = { sel: sel, mode: mode, note: '' };
+    if (mode === 'text') rule.text = String(text);
+    elRules.push(rule);
+    WEBEDIT.saveEls(elRules);
+    applyElementRules();
+    toast(mode === 'hide' ? '已隐藏这块' : (mode === 'unlink' ? '已去掉跳转' : '文字已改'));
+    return true;
+  }
+
+  function pickElement(onPick) {
+    const SKIP = '#maple-btn, #maple-panel, #maple-set, #webedit-bar, #webedit-pick-tip';
+    let last = null;
+    const tip = document.createElement('div');
+    tip.id = 'webedit-pick-tip';
+    tip.textContent = '点一下要处理的元素（文字/链接/整块）· Esc 取消';
+    document.body.appendChild(tip);
+    document.body.classList.add('maple-picking');
+
+    const pickable = (t) => (t && t.nodeType === 1 && !(t.closest && t.closest(SKIP))) ? t : null;
+
+    const over = (e) => {
+      const el2 = pickable(e.target);
+      if (last && last !== el2) last.classList.remove('maple-pick-el');
+      if (el2) { el2.classList.add('maple-pick-el'); last = el2; }
+    };
+    const click = (e) => {
+      const el2 = pickable(e.target);
+      if (!el2) return;
+      e.preventDefault(); e.stopPropagation();
+      const text = (el2.innerText || el2.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60);
+      const sel = buildSelector(el2);
+      clean();
+      onPick({ sel, text, el: el2 });
+    };
+    const esc = (e) => { if (e.key === 'Escape') { clean(); toast('已取消'); } };
+
+    function clean() {
+      document.removeEventListener('mouseover', over, true);
+      document.removeEventListener('click', click, true);
+      document.removeEventListener('keydown', esc, true);
+      document.body.classList.remove('maple-picking');
+      if (last) last.classList.remove('maple-pick-el');
+      document.querySelectorAll('.maple-pick-el').forEach(n => n.classList.remove('maple-pick-el'));
+      tip.remove();
+    }
+    document.addEventListener('mouseover', over, true);
+    document.addEventListener('click', click, true);
+    document.addEventListener('keydown', esc, true);
+  }
+
   /* ---------- 虚拟地址栏 ---------- */
   function setFakeBar(text, on) {
     barCfg = { on: on !== false, text: String(text || '').trim() || 'baidu.com' };
@@ -1698,18 +1914,21 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
     const tabNum = el('span', 'tab on', '改数字');
     const tabImg = el('span', 'tab', '改图片 / 地址栏');
     const tabSvg = el('span', 'tab', '改图形');
+    const tabEl = el('span', 'tab', '删元素/链接');
     tabs.appendChild(tabNum);
     tabs.appendChild(tabImg);
     tabs.appendChild(tabSvg);
+    tabs.appendChild(tabEl);
     panel.appendChild(tabs);
 
     const paneNum = el('div', 'pane on');
     const paneImg = el('div', 'pane');
 
     const paneSvg = el('div', 'pane');
+    const paneEl = el('div', 'pane');
     function switchTab(to) {
       const name = (typeof to === 'string') ? to : (to ? 'img' : 'num');
-      [['num', tabNum, paneNum], ['img', tabImg, paneImg], ['svg', tabSvg, paneSvg]].forEach(([n, tb, pn]) => {
+      [['num', tabNum, paneNum], ['img', tabImg, paneImg], ['svg', tabSvg, paneSvg], ['el', tabEl, paneEl]].forEach(([n, tb, pn]) => {
         tb.classList.toggle('on', n === name);
         pn.classList.toggle('on', n === name);
       });
@@ -1717,6 +1936,7 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
     tabNum.onclick = () => switchTab('num');
     tabImg.onclick = () => switchTab('img');
     tabSvg.onclick = () => switchTab('svg');
+    tabEl.onclick = () => switchTab('el');
 
     /* ---- 页签一：改数字 ---- */
     paneNum.appendChild(el('div', 'tip',
@@ -1880,8 +2100,64 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
       '点「① 点选图形」后，页面上每个图形都会描蓝虚线，点哪个取哪个。这里的数字是坐标，单改某个数会让形状歪掉；要换成别的字形/图标，用设计工具导出 SVG，把整段 d 粘到「新代码」里。'));
     paneSvg.appendChild(svgSect);
 
+    /* ---- 页签四：删元素 / 去掉跳转 ---- */
+    const elSect = el('div', 'sect');
+    const elHd = el('div', 'sect-h');
+    elHd.appendChild(el('span', null, '删元素 / 去掉跳转'));
+    elHd.appendChild(el('span', 'mini', '点选后整块删掉，或只让它点了不跳'));
+    elSect.appendChild(elHd);
+
+    const elSelInp = document.createElement('input');
+    elSelInp.type = 'text'; elSelInp.id = 'maple-el-sel';
+    elSelInp.placeholder = '元素路径（点「① 点选元素」自动填）';
+    elSect.appendChild(elSelInp);
+
+    const elTextInp = document.createElement('input');
+    elTextInp.type = 'text'; elTextInp.id = 'maple-el-text';
+    elTextInp.placeholder = '要换成的新文字（只用「改文字」时填）';
+    elSect.appendChild(elTextInp);
+
+    const elBtns1 = el('div', 'sect-btns');
+    const elPickBtn = el('button', 'ghost', '① 点选元素');
+    elPickBtn.onclick = () => pickElement((p) => {
+      elSelInp.value = p.sel;
+      elTextInp.value = p.text || '';
+      toast(p.sel ? '已选中：' + (p.text || '').slice(0, 12) : '这个元素定位不稳，点它里面的文字试试');
+    });
+    elBtns1.appendChild(elPickBtn);
+    elSect.appendChild(elBtns1);
+
+    const elBtns2 = el('div', 'sect-btns');
+    const elHide = el('button', 'ghost', '隐藏这块');
+    elHide.onclick = () => addElRule(elSelInp.value.trim(), 'hide', '');
+    const elUnlink = el('button', 'ghost', '去掉跳转');
+    elUnlink.onclick = () => addElRule(elSelInp.value.trim(), 'unlink', '');
+    const elText = el('button', 'ghost', '改文字');
+    elText.onclick = () => addElRule(elSelInp.value.trim(), 'text', elTextInp.value);
+    elBtns2.appendChild(elHide);
+    elBtns2.appendChild(elUnlink);
+    elBtns2.appendChild(elText);
+    elSect.appendChild(elBtns2);
+
+    const elBtns3 = el('div', 'sect-btns');
+    const elDel = el('button', 'ghost', '删这条规则');
+    elDel.onclick = () => {
+      const sel = elSelInp.value.trim();
+      const before = elRules.length;
+      elRules = elRules.filter(r => r.sel !== sel);
+      WEBEDIT.saveEls(elRules);
+      applyElementRules();
+      toast(before === elRules.length ? '没有这条规则' : '已删除规则（刷新页面恢复原样）');
+    };
+    elBtns3.appendChild(elDel);
+    elSect.appendChild(elBtns3);
+    elSect.appendChild(el('div', 'mini2',
+      '「隐藏这块」= 整块不显示；「去掉跳转」= 外观不变、只是点了不会跳到别的页面（链接的 href 和点击事件都被拿掉）；「改文字」= 把这块的文字换成你填的。'));
+    paneEl.appendChild(elSect);
+
     panel.appendChild(paneImg);
     panel.appendChild(paneSvg);
+    panel.appendChild(paneEl);
 
     const ft = el('div', 'ft');
     const allBtn = el('button', 'ghost', '全部替换');
@@ -1988,6 +2264,8 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
     imgRules = WEBEDIT.loadImgs();
     svgRules = WEBEDIT.loadSvgs();
     badgeCfg = WEBEDIT.loadBadge();
+    elRules = WEBEDIT.loadEls();
+    clearElMarks();
     clearBadges();
     barCfg = WEBEDIT.loadBar();
     if (enabled && WEBEDIT.hostAllowed(location.hostname, sites)) {
@@ -2096,6 +2374,7 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
         GM_addValueChangeListener(WEBEDIT.SITES_KEY, () => { reapply(); });
         GM_addValueChangeListener(WEBEDIT.IMG_KEY, () => { reapply(); toast('图片规则已更新'); });
         GM_addValueChangeListener(WEBEDIT.SVG_KEY, () => { reapply(); toast('图形规则已更新'); });
+        GM_addValueChangeListener(WEBEDIT.EL_KEY, () => { reapply(); toast('元素规则已更新'); });
         GM_addValueChangeListener(WEBEDIT.BAR_KEY, () => { reapply(); });
       }
     } catch (e) {}
