@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         网页内容修改
 // @namespace    https://github.com/568275597
-// @version      1.13.0
+// @version      1.14.0
 // @description  在你自己添加的网站上改文字、数字和图片：设置页表格填规则，保存即时生效；支持区间算式（0.01~0.99 → +1.00）；可把页面图换成别的图（按图片地址替换）；面板里可开「虚拟地址栏」，页面顶部显示一条自己写的网址（只显示用，不是真地址栏）；页面打开即已是改后的内容（不闪原文）。顺带解除部分站点的反调试（F12 可用）。默认只对 maplerelay.com 生效，其它网站请在设置页「适用网站」里自己加
 // @author       dayu
 // @match        *://*/*
@@ -334,7 +334,7 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
     const parts = [];
     let cur = el;
     let depth = 0;
-    while (cur && cur.nodeType === 1 && cur !== document.body && depth < 6) {
+    while (cur && cur.nodeType === 1 && cur !== document.body && depth < 10) {
       let part = cur.tagName.toLowerCase();
       const cls = (cur.className && typeof cur.className === 'string')
         ? cur.className.trim().split(/\s+/).filter(c => c && !/^(active|hover|focus|on)$/.test(c)).slice(0, 2)
@@ -360,6 +360,64 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
     } catch (e) {
       return '';
     }
+  }
+
+  // 更稳的选择器：优先 id / data-* / 唯一 class 组合，退而用结构化路径；不唯一就返回 ''
+  const STABLE_ATTRS = ['data-testid', 'data-id', 'data-key', 'data-name', 'name', 'aria-label'];
+
+  function unique(sel) {
+    try { return document.querySelectorAll(sel).length === 1; } catch (e) { return false; }
+  }
+
+  function robustSelector(el) {
+    if (!el || el.nodeType !== 1) return '';
+    const tag = el.tagName.toLowerCase();
+    if (el.id) { const c = '#' + el.id; if (unique(c)) return c; }
+    for (const a of STABLE_ATTRS) {
+      const v = el.getAttribute && el.getAttribute(a);
+      if (v) {
+        const c = tag + '[' + a + '="' + v.replace(/"/g, '\\"') + '"]';
+        if (unique(c)) return c;
+      }
+    }
+    const href = el.getAttribute && el.getAttribute('href');
+    if (tag === 'a' && href && href.length < 80) {
+      const c = 'a[href="' + href.replace(/"/g, '\\"') + '"]';
+      if (unique(c)) return c;
+    }
+    // 结构化路径：从最近的稳定祖先往下走
+    const parts = [];
+    let cur = el, guard = 0;
+    while (cur && cur.nodeType === 1 && cur !== document.body && guard < 10) {
+      let part = cur.tagName.toLowerCase();
+      let base = '';
+      if (cur.id) base = '#' + cur.id;
+      else {
+        for (const a of STABLE_ATTRS) {
+          const v = cur.getAttribute && cur.getAttribute(a);
+          if (v) { base = part + '[' + a + '="' + v.replace(/"/g, '\\"') + '"]'; break; }
+        }
+      }
+      if (base) {
+        parts.unshift(base);
+        const c = parts.join(' > ');
+        if (unique(c)) return c;
+        break;
+      }
+      const parent = cur.parentElement;
+      if (parent) {
+        const sibs = [...parent.children].filter(c2 => c2.tagName === cur.tagName);
+        if (sibs.length > 1) part += ':nth-of-type(' + (sibs.indexOf(cur) + 1) + ')';
+      }
+      parts.unshift(part);
+      cur = parent;
+      guard++;
+    }
+    const selPath = parts.join(' > ');
+    if (selPath && unique(selPath)) return selPath;
+    const bs = buildSelector(el);
+    if (bs && unique(bs)) return bs;
+    return bs;   // 仍不唯一也返回，配合文本兜底
   }
 
   // 已处理节点登记（按规则序号），防止 44→144 之类自匹配死循环
@@ -452,10 +510,46 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
     });
   }
 
+  /* 文字被拆成多个 text 节点时（「发现」+「价格」），按整段一起换 */
+  function replaceAcrossText(rootEl, key, to) {
+    const walker = document.createTreeWalker(rootEl, NodeFilter.SHOW_TEXT, {
+      acceptNode(n) {
+        const p = n.parentElement;
+        if (!p || SKIP_TAGS.test(p.tagName)) return NodeFilter.FILTER_REJECT;
+        if (p.closest && p.closest('#maple-panel, #maple-btn, #maple-set, #webedit-bar, .maple-add')) return NodeFilter.FILTER_REJECT;
+        return NodeFilter.FILTER_ACCEPT;
+      }
+    });
+    const nodes = [];
+    let full = '';
+    let n = walker.nextNode();
+    while (n) { nodes.push({ node: n, start: full.length }); full += n.nodeValue; n = walker.nextNode(); }
+    const isNum = NUM_RE.test(key);
+    let idx = -1;
+    if (isNum) {
+      const re = new RegExp('(?<![\\d.])' + escapeReg(key) + '(?![\\d.])');
+      const m = full.match(re);
+      if (m) idx = m.index;
+    } else {
+      idx = full.indexOf(key);
+    }
+    if (idx < 0) return false;
+    const out = full.slice(0, idx) + to + full.slice(idx + key.length);
+    // 把结果整体塞进第一个节点，其余清空（这段文字本来就是一个整体）
+    nodes.forEach((it, i) => { it.node.nodeValue = i === 0 ? out : ''; });
+    return true;
+  }
+
   function applyRule(rule) {
     const m = buildMatcher(rule);
     if (!m) return;
     if (m.range) { applyRangeRule(rule, m); return; }
+    if (rule.across && rule.sel) {
+      let els = [];
+      try { els = [...document.querySelectorAll(rule.sel)]; } catch (e) { els = []; }
+      els.forEach(x => replaceAcrossText(x, m.text || rule.from, rule.to));
+      return;
+    }
 
     let roots = [];
     if (rule.sel) {
@@ -633,7 +727,19 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
     clearElMarks();
     elRules.forEach(rule => {
       let nodes = [];
-      try { nodes = [...document.querySelectorAll(rule.sel)]; } catch (e) { return; }
+      try { nodes = [...document.querySelectorAll(rule.sel)]; } catch (e) { nodes = []; }
+      if (!nodes.length && rule.label) {
+        // 站点重渲染后路径失效：退回「按原文字找」，只认文字完全一致的
+        const want = String(rule.label).replace(/\s+/g, ' ').trim();
+        const tag = (rule.tag || '*').toLowerCase();
+        let cands = [];
+        try { cands = [...document.querySelectorAll(tag)]; } catch (e) { cands = []; }
+        nodes = cands.filter(n => {
+          if (!n || n.nodeType !== 1) return false;
+          const t = (n.textContent || '').replace(/\s+/g, ' ').trim();
+          return t === want;
+        }).slice(0, 3);
+      }
       nodes.forEach(n => {
         if (!n || n.nodeType !== 1) return;
         if (n.closest && n.closest('#maple-btn, #maple-panel, #maple-set, #webedit-bar, #webedit-pick-tip')) return;
@@ -1476,6 +1582,27 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
       lastResults.push({ node, text, parent, sel: psel });
     });
 
+    // 文字被拆成多段（如 <span>发现</span><span>价格</span>）时，单个文本节点搜不到，这里按整块元素再找一遍
+    if (lastResults.length < 3) {
+      const elems = [...document.body.querySelectorAll('*')];
+      const extra = [];
+      elems.forEach(e2 => {
+        if (e2.closest && e2.closest('#maple-panel, #maple-btn, #maple-set, #webedit-bar')) return;
+        if (SKIP_TAGS.test(e2.tagName)) return;
+        const t = (e2.textContent || '').replace(/\s+/g, ' ');
+        if (!t || t.length > 240 || !re.test(t)) return;
+        // 子元素自己能命中就跳过，取最小匹配
+        if ([...e2.children].some(c => re.test((c.textContent || '').replace(/\s+/g, ' ')))) return;
+        if ([...e2.childNodes].some(c => c.nodeType === 3 && re.test(c.nodeValue))) return;   // 单节点已找到，交给上面
+        const psel = robustSelector(e2);
+        const key2 = psel + '||' + t.trim().slice(0, 60);
+        if (seen.has(key2)) return;
+        seen.add(key2);
+        extra.push({ node: null, el: e2, parent: e2, text: t.trim(), sel: psel, across: true });
+      });
+      extra.slice(0, 10).forEach(x => lastResults.push(x));
+    }
+
     if (!lastResults.length) {
       box.appendChild(el('div', 'hint', '页面上没找到「' + q + '」。如果数字带单位连在一起（如 44GB），就输入完整串试试；也可能在 svg/图片、或数值是页面 JS 现算的（脚本改不到）。下拉框里的选项文字是可以搜到的，刷新前先把下拉展开一次试试。'));
       return;
@@ -1503,6 +1630,7 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
 
       const meta = el('div', 'meta');
       meta.appendChild(el('span', null, '#' + (i + 1) + ' ' + item.parent.tagName.toLowerCase()));
+      if (item.across) meta.appendChild(el('span', 'go', '文字被拆开（整块一起改）'));
       if (item.parent.closest && item.parent.closest('option, select')) {
         meta.appendChild(el('span', 'go', '下拉项（改的是选项文字）'));
       }
@@ -1538,6 +1666,19 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
 
   function changeOne(item, key) {
     const cur = item.text;
+    if (item.across) {
+      const nextv = prompt('把这一处的「' + key + '」改成：\n\n当前整段文字：' + cur.slice(0, 100), '');
+      if (nextv === null || nextv.trim() === '') return;
+      const rule = { from: key, to: nextv.trim(), whole: true, across: true, badge: true, sel: item.sel || '' };
+      if (!item.sel) { toast('这块文字定位不稳，试试点它里面更小的一层'); return; }
+      const ok = replaceAcrossText(item.el, key, nextv.trim());
+      if (!ok) { toast('没替换成功，换一块试试'); return; }
+      rules.push(rule);
+      saveRules();
+      toast('已改（文字被拆开的那种，整块替换）');
+      search(key);
+      return;
+    }
     const next = prompt('把这一处的「' + key + '」改成：\n\n当前整段文字：' + cur.slice(0, 100), '');
     if (next === null || next.trim() === '') return;
 
@@ -1764,17 +1905,29 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
   }
 
   /* ---------- 元素的点选与保存（删元素 / 去跳转 / 改文字） ---------- */
-  function addElRule(sel, mode, text) {
+  function addElRule(sel, mode, text, tag, label) {
     if (!sel) { toast('先点「① 点选元素」选一个'); return false; }
     if (mode === 'text' && !String(text || '').trim()) { toast('「改文字」要在输入框里填新文字'); return false; }
     elRules = elRules.filter(r => !(r.sel === sel && r.mode === mode));
     const rule = { sel: sel, mode: mode, note: '' };
     if (mode === 'text') rule.text = String(text);
+    if (tag) rule.tag = tag;
+    if (label) rule.label = String(label).slice(0, 80);   // 原文字，选择器失效时用它兜底找
     elRules.push(rule);
     WEBEDIT.saveEls(elRules);
     applyElementRules();
     toast(mode === 'hide' ? '已隐藏这块' : (mode === 'unlink' ? '已去掉跳转' : '文字已改'));
     return true;
+  }
+
+  // 点页面上那串文字 → 直接拿它当查找词（比手打准，尤其是带符号的）
+  function pickText(onPick) {
+    pickElement((p) => {
+      const raw = String(p.text || '').replace(/\s+/g, ' ').trim();
+      const nums = raw.match(/-?[$\u00a5\u20ac\u00a3]?\d+(?:\.\d+)?/g) || [];
+      const key = (nums.length === 1) ? nums[0] : raw;
+      onPick({ key, el: p.el });
+    });
   }
 
   function pickElement(onPick) {
@@ -1798,9 +1951,9 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
       if (!el2) return;
       e.preventDefault(); e.stopPropagation();
       const text = (el2.innerText || el2.textContent || '').replace(/\s+/g, ' ').trim().slice(0, 60);
-      const sel = buildSelector(el2);
+      const sel = robustSelector(el2);
       clean();
-      onPick({ sel, text, el: el2 });
+      onPick({ sel, text, el: el2, tag: el2.tagName.toLowerCase() });
     };
     const esc = (e) => { if (e.key === 'Escape') { clean(); toast('已取消'); } };
 
@@ -1972,6 +2125,17 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
     srch.appendChild(findBtn);
     paneNum.appendChild(srch);
 
+    const srch2 = el('div', 'sect-btns');
+    srch2.style.padding = '0 14px 8px';
+    const pickTextBtn = el('button', 'ghost', '点选页面上的文字（自动填查找）');
+    pickTextBtn.onclick = () => pickText((r) => {
+      input.value = r.key;
+      toast('已填入「' + r.key + '」，正在查找…');
+      search(r.key);
+    });
+    srch2.appendChild(pickTextBtn);
+    paneNum.appendChild(srch2);
+
     const body = el('div', 'body');
     const results = el('div');
     results.id = 'maple-results';
@@ -2122,6 +2286,8 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
     elPickBtn.onclick = () => pickElement((p) => {
       elSelInp.value = p.sel;
       elTextInp.value = p.text || '';
+      elSelInp.dataset.tag = p.tag || '';
+      elSelInp.dataset.text = p.text || '';
       toast(p.sel ? '已选中：' + (p.text || '').slice(0, 12) : '这个元素定位不稳，点它里面的文字试试');
     });
     elBtns1.appendChild(elPickBtn);
@@ -2129,11 +2295,11 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
 
     const elBtns2 = el('div', 'sect-btns');
     const elHide = el('button', 'ghost', '隐藏这块');
-    elHide.onclick = () => addElRule(elSelInp.value.trim(), 'hide', '');
+    elHide.onclick = () => addElRule(elSelInp.value.trim(), 'hide', '', elSelInp.dataset.tag, elSelInp.dataset.text);
     const elUnlink = el('button', 'ghost', '去掉跳转');
-    elUnlink.onclick = () => addElRule(elSelInp.value.trim(), 'unlink', '');
+    elUnlink.onclick = () => addElRule(elSelInp.value.trim(), 'unlink', '', elSelInp.dataset.tag, elSelInp.dataset.text);
     const elText = el('button', 'ghost', '改文字');
-    elText.onclick = () => addElRule(elSelInp.value.trim(), 'text', elTextInp.value);
+    elText.onclick = () => addElRule(elSelInp.value.trim(), 'text', elTextInp.value, elSelInp.dataset.tag, elSelInp.dataset.text);
     elBtns2.appendChild(elHide);
     elBtns2.appendChild(elUnlink);
     elBtns2.appendChild(elText);
