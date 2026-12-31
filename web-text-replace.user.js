@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         网页内容修改
 // @namespace    https://github.com/568275597
-// @version      1.9.2
+// @version      1.9.3
 // @description  在你自己添加的网站上改文字、数字和图片：设置页表格填规则，保存即时生效；支持区间算式（0.01~0.99 → +1.00）；可把页面图换成别的图（按图片地址替换）；面板里可开「虚拟地址栏」，页面顶部显示一条自己写的网址（只显示用，不是真地址栏）；页面打开即已是改后的内容（不闪原文）。顺带解除部分站点的反调试（F12 可用）。默认只对 maplerelay.com 生效，其它网站请在设置页「适用网站」里自己加
 // @author       dayu
 // @match        *://*/*
@@ -489,7 +489,9 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
       bar.innerHTML = '<div class="wb-pill"><span class="wb-lock">🔒</span><span class="wb-url"></span></div>';
       document.body.appendChild(bar);
     }
-    bar.querySelector('.wb-url').textContent = withScheme(barCfg.text);
+    const want = withScheme(barCfg.text);
+    const urlEl = bar.querySelector('.wb-url');
+    if (urlEl && urlEl.textContent !== want) urlEl.textContent = want;
   }
 
   function processRules() {
@@ -1530,20 +1532,36 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
   let rafId = 0;
   function startWatching() {
     if (watcher) return;
+    const UI_SEL = '#maple-panel,#maple-btn,#maple-set,#webedit-bar,#webedit-pick-tip';
+    const inOwnUI = (n) => {
+      try {
+        const elx = n && (n.nodeType === 1 ? n : n.parentElement);
+        return !!(elx && elx.closest && elx.closest(UI_SEL));
+      } catch (e) { return false; }
+    };
+    let busy = false;
     watcher = new MutationObserver((muts) => {
-      // 文本被站点框架改写过的节点，允许重新套规则（自己刚写进去的值不算）
+      // 脚本自己画的按钮/面板/假地址栏引起的变动直接忽略（否则会自我触发、把主线程跑满）
+      let meaningful = false;
       muts.forEach(m => {
+        if (inOwnUI(m.target)) return;
+        meaningful = true;
+        // 文本被站点框架改写过的节点，允许重新套规则（自己刚写进去的值不算）
         if (m.type === 'characterData' && m.target && done.has(m.target)
             && lastWrite.get(m.target) !== m.target.nodeValue) done.delete(m.target);
       });
+      if (!meaningful || busy) return;
+      busy = true;
       // 立刻套一遍（在浏览器绘制之前完成，所以看不到原文闪一下）
       processRules();
       // 下一帧再补一遍，兜住站点异步重渲染
       if (!rafId) {
         rafId = (window.requestAnimationFrame || function (f) { return setTimeout(f, 16); })(() => {
           rafId = 0;
-          processRules();
+          try { processRules(); } finally { busy = false; }
         });
+      } else {
+        busy = false;
       }
     });
     watcher.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
