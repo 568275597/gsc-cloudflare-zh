@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         网页内容修改
 // @namespace    https://github.com/568275597
-// @version      1.6.0
-// @description  在你自己添加的网站上改文字和数字：设置页表格填「查找内容 / 修改内容 / 备注」，保存即时生效；下拉框（select）里的选项文字也能搜到、能改；页面打开即已是改后的内容（不会先闪一下原文）。顺带解除部分站点的反调试（F12 可用）。默认只对 maplerelay.com 生效，其它网站请在设置页「适用网站」里自己加
+// @version      1.7.0
+// @description  在你自己添加的网站上改文字和数字：设置页表格填「查找内容 / 修改内容 / 备注」，保存即时生效；支持区间算式（0.01~0.99 → +1.00，区间内数字自动加价）；下拉框（select）里的选项文字也能搜到、能改；页面打开即已是改后的内容（不会先闪一下原文）。顺带解除部分站点的反调试（F12 可用）。默认只对 maplerelay.com 生效，其它网站请在设置页「适用网站」里自己加
 // @author       dayu
 // @match        *://*/*
 // @run-at       document-start
@@ -192,10 +192,61 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
   const escapeReg = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const SKIP_TAGS = /^(SCRIPT|STYLE|NOSCRIPT|TEXTAREA|INPUT|CODE|PRE)$/;
 
+  /* ---------- 区间算式规则 ----------
+   * 查找内容写区间：0.01~0.99（可带币种符，如 $0.01~$0.99，就只改带 $ 的数字）
+   * 修改内容写算式：+1.00 / -0.5 / *2 / /2，也可以写「加1.00」「乘2」
+   * 命中区间内的数字按算式重算，小数位数沿用原文字（0.03→1.03、0.1→1.1）
+   */
+  const RANGE_RE = /^([$¥€£]?)\s*(-?\d+(?:\.\d+)?)\s*(?:~|～|—|至|到|-)\s*([$¥€£]?)\s*(-?\d+(?:\.\d+)?)$/;
+  const OP_RE = /^([+\-*×x/])\s*(\d+(?:\.\d+)?)$/;
+  const RANGE_TOKEN = /(?<![\d.,])([$¥€£]?)(\d+(?:\.\d+)?)(?![\d]|\.\d)/g;
+
+  function parseRange(from) {
+    const s = String(from == null ? '' : from).trim();
+    const m = s.match(RANGE_RE);
+    if (!m) return null;
+    let a = parseFloat(m[2]), b = parseFloat(m[4]);
+    if (!isFinite(a) || !isFinite(b)) return null;
+    if (a > b) { const t = a; a = b; b = t; }
+    return { min: a, max: b, sym: m[1] || m[3] || '' };
+  }
+
+  function parseOp(to) {
+    let s = String(to == null ? '' : to).trim();
+    s = s.replace(/^加\s*/, '+').replace(/^减\s*/, '-').replace(/^乘\s*/, '*').replace(/^除\s*/, '/');
+    const m = s.match(OP_RE);
+    if (!m) return null;
+    const op = (m[1] === '×' || m[1] === 'x') ? '*' : m[1];
+    const val = parseFloat(m[2]);
+    if (!isFinite(val)) return null;
+    if ((op === '*' || op === '/') && val === 0) return null;
+    return { op: op, val: val, dec: (m[2].split('.')[1] || '').length };
+  }
+
+  function calcRange(val, o) {
+    if (o.op === '+') return val + o.val;
+    if (o.op === '-') return val - o.val;
+    if (o.op === '*') return val * o.val;
+    if (o.op === '/') return val / o.val;
+    return val;
+  }
+
+  function fmtNum(v, dec) {
+    const k = Math.pow(10, dec);
+    const n = Math.round(v * k) / k;
+    return n.toFixed(dec);
+  }
+
 
   function buildMatcher(rule) {
     const from = String(rule.from == null ? '' : rule.from);
     if (!from.length) return null;
+    const rng = parseRange(from);
+    if (rng) {
+      const op = parseOp(rule.to);
+      if (op) return { range: rng, op: op };
+      return null;   // 区间没写算式 → 不动任何东西（别把「0.01~0.99」当普通文字去找）
+    }
     if (rule.whole) return { whole: true, text: from.trim(), to: rule.to };
     if (NUM_RE.test(from.trim())) {
       return { re: new RegExp('(?<![\\d.])' + escapeReg(from.trim()) + '(?![\\d.])', 'g'), to: rule.to };
@@ -256,10 +307,47 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
 
   // 已处理节点登记（按规则序号），防止 44→144 之类自匹配死循环
   const done = new WeakMap();
+  // 本脚本自己写进去的值：观察器收到这类变化时不再把节点当成"站点改过"重跑（否则区间加法会越加越大）
+  const lastWrite = new WeakMap();
+  // 区间算式规则写过什么，防止同一条规则重复累加
+  const rangeWritten = new WeakMap();
+
+  function applyRangeRule(rule, m) {
+    const r = m.range, o = m.op;
+    let roots = [];
+    if (rule.sel) {
+      try { roots = [...document.querySelectorAll(rule.sel)]; } catch (e) { roots = []; }
+    }
+    if (!roots.length) roots = [document.body];
+
+    roots.forEach(root => {
+      walkTextNodes(root).forEach(node => {
+        if (rangeWritten.get(node) === node.nodeValue) return;   // 已经是这条规则写出来的结果
+        const cur = node.nodeValue;
+        let hit = false;
+        const v = cur.replace(RANGE_TOKEN, (all, sym, num) => {
+          if (r.sym && sym !== r.sym) return all;                 // 指定了币种符就只改带该符号的数字
+          const x = parseFloat(num.replace(/,/g, ''));
+          if (!isFinite(x) || x < r.min || x > r.max) return all;
+          const dec = Math.min(4, (num.split('.')[1] || '').length || o.dec);
+          const out = fmtNum(calcRange(x, o), dec);
+          if (!isFinite(parseFloat(out)) || out === num) return all;
+          hit = true;
+          return sym + out;
+        });
+        if (hit && v !== cur) {
+          node.nodeValue = v;
+          rangeWritten.set(node, v);
+          lastWrite.set(node, v);
+        }
+      });
+    });
+  }
 
   function applyRule(rule) {
     const m = buildMatcher(rule);
     if (!m) return;
+    if (m.range) { applyRangeRule(rule, m); return; }
 
     let roots = [];
     if (rule.sel) {
@@ -284,7 +372,7 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
             v = v.replace(m.re, m.to);
           }
         }
-        if (v !== cur) node.nodeValue = v;
+        if (v !== cur) { node.nodeValue = v; lastWrite.set(node, v); }
         set.add(rule);
       });
     });
@@ -454,6 +542,7 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
           <div class="card-head"><h2>怎么填</h2></div>
           <div class="tips">
             • <b>纯数字</b>（<code>83.60</code>、<code>44</code>、<code>44.1</code>）按数字边界匹配：改 <code>44</code> 不动 <code>144</code>、<code>44.1</code>；改 <code>83.60</code> 不动 <code>183.60</code>。<br>
+            • <b>区间算式</b>：查找填 <code>0.01~0.99</code>、修改填 <code>+1.00</code>，页面上这个区间里的每个数字都自动重算（<code>0.03→1.03</code>、<code>0.1→1.1</code>）。想只改带币种符的，写成 <code>$0.01~$0.99</code>。算式支持 <code>+</code> <code>-</code> <code>*</code> <code>/</code>，也可以写 <code>加1.00</code>、<code>乘2</code>。<br>
             • <b>带符号 / 单位</b>（<code>-¥4.40</code>、<code>44 GB</code>）按整串文字匹配，写全整串最准；想保留符号就把修改内容写成 <code>-¥0.00</code>。<br>
             • 查找内容要和页面显示的一模一样（含 <code>¥</code>、<code>-</code>、空格）。<br>
             • 只改可见文字，canvas / svg 图表里画的数字改不到。<br>
@@ -487,7 +576,7 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
       if (!v) return;
       const t = document.createElement('span');
       t.className = 'tag';
-      t.textContent = NUM.test(v) ? '数字边界' : '整串';
+      t.textContent = parseRange(v) ? '区间算式' : (NUM.test(v) ? '数字边界' : '整串');
       td.appendChild(t);
     }
 
@@ -496,14 +585,14 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
       const td1 = document.createElement('td');
       td1.className = 'c-from';
       const i1 = document.createElement('input');
-      i1.type = 'text'; i1.placeholder = '例如 83.60 或 -¥4.40'; i1.value = item.from;
+      i1.type = 'text'; i1.placeholder = '例如 83.60 / -¥4.40 / 0.01~0.99'; i1.value = item.from;
       i1.addEventListener('input', () => { item.from = i1.value; tagOf(td1, i1); });
       td1.appendChild(i1);
 
       const td2 = document.createElement('td');
       td2.className = 'c-to';
       const i2 = document.createElement('input');
-      i2.type = 'text'; i2.placeholder = '例如 138.00'; i2.value = item.to;
+      i2.type = 'text'; i2.placeholder = '例如 138.00，区间写 +1.00'; i2.value = item.to;
       i2.addEventListener('input', () => { item.to = i2.value; });
       td2.appendChild(i2);
 
@@ -540,6 +629,8 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
       const cleaned = list.filter(r => String(r.from || '').trim());
       const bad = list.find(r => String(r.from || '').trim() && !String(r.to || '').length);
       if (bad) { flash('「' + bad.from + '」没有填修改内容', true); return; }
+      const badRange = list.find(r => String(r.from || '').trim() && parseRange(r.from) && !parseOp(r.to));
+      if (badRange) { flash('「' + badRange.from + '」是区间，修改内容要写算式：+1.00 / -0.5 / *2 / /2', true); return; }
       rules = cleaned.map(r => ({ from: r.from, to: r.to, note: r.note || '' }));
       saveRules();
       enabled = onEl.checked;
@@ -1099,9 +1190,10 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
   function startWatching() {
     if (watcher) return;
     watcher = new MutationObserver((muts) => {
-      // 文本被站点框架改写过的节点，允许重新套规则
+      // 文本被站点框架改写过的节点，允许重新套规则（自己刚写进去的值不算）
       muts.forEach(m => {
-        if (m.type === 'characterData' && m.target && done.has(m.target)) done.delete(m.target);
+        if (m.type === 'characterData' && m.target && done.has(m.target)
+            && lastWrite.get(m.target) !== m.target.nodeValue) done.delete(m.target);
       });
       // 立刻套一遍（在浏览器绘制之前完成，所以看不到原文闪一下）
       processRules();
@@ -1170,6 +1262,16 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
           sites = WEBEDIT.loadSites();
           if (WEBEDIT.isOn()) { rules = loadRules(); processRules(); initUI(); startWatching(); }
           toast('已加入 ' + h + '，马上生效');
+        });
+        GM_registerMenuCommand('🖥 全屏显示（截图时隐藏地址栏，Esc 退出）', () => {
+          try {
+            if (document.fullscreenElement) { document.exitFullscreen(); return; }
+            const d = document.documentElement;
+            const req = d.requestFullscreen || d.webkitRequestFullscreen;
+            if (!req) { toast('这个浏览器不让脚本全屏，直接按 F11'); return; }
+            const p = req.call(d);
+            if (p && p.catch) p.catch(() => toast('全屏被拦了，按一下 F11 也一样隐藏地址栏'));
+          } catch (e) { toast('全屏失败，按 F11 试试'); }
         });
         GM_registerMenuCommand('🔄 重新套用规则', () => {
           reapply();

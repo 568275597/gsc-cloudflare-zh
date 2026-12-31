@@ -21,7 +21,7 @@ https://htmlpreview.github.io/?https://raw.githubusercontent.com/568275597/gsc-c
 | 文件 | 适用站点 | 说明 |
 |---|---|---|
 | `wa-translate.user.js` | web.whatsapp.com | WA 双向翻译：收消息译中文，发送前译外文；面板配语言/代理/锁定说法；Key 本地保存 |
-| `web-text-replace.user.js` | 默认 maplerelay.com，可在设置页自己加网站 | 网页内容修改：设置页表格填「查找内容 / 修改内容 / 备注」保存即时生效；「适用网站」列表可自行增删（`*.abc.com` 支持子域名），菜单有「把当前网站加入适用列表」一键加；设置页在**新标签**打开、有「← 返回原来的页面」；页面打开即完成替换不闪原文；左下角是站点 logo 图标按钮（无文字）；反调试旁路照旧；数字按边界匹配；规则与网站列表存在篡改猴里，所有网站共用 |
+| `web-text-replace.user.js` | 默认 maplerelay.com，可在设置页自己加网站 | 网页内容修改：设置页表格填「查找内容 / 修改内容 / 备注」保存即时生效；「适用网站」列表可自行增删（`*.abc.com` 支持子域名），菜单有「把当前网站加入适用列表」一键加；设置页在**新标签**打开、有「← 返回原来的页面」；新增**区间算式**（查找 `0.01~0.99` + 修改 `+1.00`，区间内数字自动重算，可带 `$` 只改带符号的）；菜单新增「全屏显示」隐藏地址栏；页面打开即完成替换不闪原文；左下角是站点 logo 图标按钮（无文字）；反调试旁路照旧；数字按边界匹配；规则与网站列表存在篡改猴里，所有网站共用 |
 | `dayu-gsc-cf-translate.user.js` | search.google.com / *.dash.cloudflare.com | 后台语言助手：GSC 用 `hl=zh-CN` 参数切换官方中文/原文（状态本地记忆）；Cloudflare 一键跳转 Profile 语言页并定位下拉；不做词典替换 |
 | `github-chinese.user.js` | github.com / gist / status / skills | 第三方开源（GPL-3.0，原作者 沙漠之子 maboloshi）；词库与更新走 greasyfork 源，本仓库仅备份 |
 | `gemini-translate.user.js` | gemini.google.com / designer.microsoft.com | AI中文化插件：Gemini + Microsoft Designer 菜单/按钮/提示中文化；按站点拉 `gemini-dict.json` / `designer-dict.json`；默认关闭，按钮切换 |
