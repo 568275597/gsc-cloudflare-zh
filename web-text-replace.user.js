@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         网页内容修改
 // @namespace    https://github.com/568275597
-// @version      1.9.1
+// @version      1.9.2
 // @description  在你自己添加的网站上改文字、数字和图片：设置页表格填规则，保存即时生效；支持区间算式（0.01~0.99 → +1.00）；可把页面图换成别的图（按图片地址替换）；面板里可开「虚拟地址栏」，页面顶部显示一条自己写的网址（只显示用，不是真地址栏）；页面打开即已是改后的内容（不闪原文）。顺带解除部分站点的反调试（F12 可用）。默认只对 maplerelay.com 生效，其它网站请在设置页「适用网站」里自己加
 // @author       dayu
 // @match        *://*/*
@@ -946,14 +946,14 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
 
   /* ---------- UI ---------- */
   const CSS = `
-  #maple-btn{position:fixed;left:12px;bottom:12px;z-index:2147483647;width:34px;height:34px;box-sizing:border-box;
-    border-radius:50%;background:#fff;border:1px solid rgba(0,0,0,.12);cursor:pointer;user-select:none;
-    display:flex;align-items:center;justify-content:center;padding:0;overflow:hidden;
-    box-shadow:0 2px 10px rgba(0,0,0,.22);font-family:system-ui,-apple-system,"Microsoft YaHei",sans-serif;
+  #maple-btn{position:fixed;left:14px;bottom:14px;z-index:2147483647;width:40px;height:40px;box-sizing:border-box;
+    border-radius:50%;background:#fff;border:2px solid rgba(24,119,242,.55);cursor:pointer;user-select:none;
+    display:flex!important;align-items:center;justify-content:center;padding:0;overflow:hidden;visibility:visible!important;opacity:1!important;
+    box-shadow:0 3px 14px rgba(0,0,0,.3);font-family:system-ui,-apple-system,"Microsoft YaHei",sans-serif;
     transition:transform .15s,box-shadow .15s}
   #maple-btn:hover{transform:scale(1.08);box-shadow:0 4px 14px rgba(0,0,0,.28)}
-  #maple-btn img{width:20px;height:20px;display:block;object-fit:contain;border-radius:5px;pointer-events:none}
-  #maple-btn svg{width:18px;height:18px;display:block;pointer-events:none;color:#1877f2}
+  #maple-btn img{width:24px;height:24px;display:block;object-fit:contain;border-radius:5px;pointer-events:none}
+  #maple-btn svg{width:20px;height:20px;display:block;pointer-events:none;color:#1877f2}
   #maple-panel{position:fixed;right:16px;bottom:16px;width:460px;max-height:76vh;display:none;z-index:2147483647;
     background:#fff;color:#1a1a1a;border-radius:12px;box-shadow:0 8px 40px rgba(0,0,0,.28);
     font-family:system-ui,-apple-system,"Microsoft YaHei",sans-serif;font-size:13px;overflow:hidden}
@@ -1308,7 +1308,10 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
   }
 
   function initUI() {
-    if (document.getElementById('maple-btn')) return;
+    if (!document.body) return;
+    if (document.getElementById('maple-btn') && document.getElementById('maple-panel')) return;
+    const staleB = document.getElementById('maple-btn'); if (staleB) staleB.remove();
+    const staleP = document.getElementById('maple-panel'); if (staleP) staleP.remove();
     if (!document.getElementById('maple-css')) {
       const style = document.createElement('style');
       style.id = 'maple-css';
@@ -1322,12 +1325,16 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
     btn.title = '网页内容修改（点开改内容）';
     btn.appendChild(buildIcon());
     document.body.appendChild(btn);
-    btn.addEventListener('mousemove', (e) => {
-      if (Math.abs(e.movementX) + Math.abs(e.movementY) > 4) btn.dataset.drag = '1';
+    // 只在「按住并真的移动」时才当作拖动，避免鼠标划过按钮就吞掉点击
+    let downX = 0, downY = 0, pressed = false, moved = false;
+    btn.addEventListener('pointerdown', (e) => { pressed = true; moved = false; downX = e.clientX; downY = e.clientY; });
+    btn.addEventListener('pointermove', (e) => {
+      if (!pressed) return;
+      if (Math.abs(e.clientX - downX) + Math.abs(e.clientY - downY) > 6) moved = true;
     });
-    btn.addEventListener('mousedown', () => { btn.dataset.drag = '0'; });
+    btn.addEventListener('pointerup', () => { pressed = false; });
     btn.addEventListener('click', () => {
-      if (btn.dataset.drag === '1') { btn.dataset.drag = '0'; return; }
+      if (moved) { moved = false; return; }
       const p = document.getElementById('maple-panel');
       openPanel(!p.classList.contains('show'));
     });
@@ -1483,6 +1490,39 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
     panel.appendChild(ft);
 
     document.body.appendChild(panel);
+    keepUIAlive();
+  }
+
+  // 站点（SPA / 框架重渲染）会把 body 清空或整块替换，按钮就"不见了"。
+  // 这里盯着：按钮或面板一丢就重新挂上，并顺手加 Alt+M 快捷键兜底。
+  let aliveTimer = 0;
+  function keepUIAlive() {
+    if (aliveTimer) return;
+    const check = () => {
+      if (isSettingsUrl()) return;
+      if (!document.body) return;
+      if (!document.getElementById('maple-btn') || !document.getElementById('maple-panel')) {
+        try { initUI(); } catch (e) {}
+      }
+    };
+    aliveTimer = setInterval(check, 1200);
+    try {
+      const ob = new MutationObserver(() => {
+        if (isSettingsUrl() || !document.body) return;
+        if (!document.getElementById('maple-btn')) { try { initUI(); } catch (e) {} }
+      });
+      ob.observe(document.documentElement, { childList: true });
+    } catch (e) {}
+    try {
+      document.addEventListener('keydown', (e) => {
+        if (!e.altKey || e.ctrlKey || e.metaKey) return;
+        if ((e.key || '').toLowerCase() !== 'm') return;
+        if (isSettingsUrl()) return;
+        e.preventDefault();
+        const p = document.getElementById('maple-panel');
+        if (p) openPanel(!p.classList.contains('show'));
+      }, true);
+    } catch (e) {}
   }
 
   /* ---------- 启动 ---------- */
