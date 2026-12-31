@@ -1,8 +1,8 @@
 // ==UserScript==
 // @name         网页内容修改
 // @namespace    https://github.com/568275597
-// @version      1.7.0
-// @description  在你自己添加的网站上改文字和数字：设置页表格填「查找内容 / 修改内容 / 备注」，保存即时生效；支持区间算式（0.01~0.99 → +1.00，区间内数字自动加价）；下拉框（select）里的选项文字也能搜到、能改；页面打开即已是改后的内容（不会先闪一下原文）。顺带解除部分站点的反调试（F12 可用）。默认只对 maplerelay.com 生效，其它网站请在设置页「适用网站」里自己加
+// @version      1.8.0
+// @description  在你自己添加的网站上改文字、数字和图片：设置页表格填规则，保存即时生效；支持区间算式（0.01~0.99 → +1.00）；可把页面图换成别的图（按图片地址替换）；面板里可开「虚拟地址栏」，页面顶部显示一条自己写的网址（只显示用，不是真地址栏）；页面打开即已是改后的内容（不闪原文）。顺带解除部分站点的反调试（F12 可用）。默认只对 maplerelay.com 生效，其它网站请在设置页「适用网站」里自己加
 // @author       dayu
 // @match        *://*/*
 // @run-at       document-start
@@ -26,6 +26,8 @@ var WEBEDIT = (function () {
   var RULES_KEY = 'webedit_rules_v5';
   var NOTE_KEY = 'webedit_notes_v5';
   var ON_KEY = 'webedit_on_v5';
+  var IMG_KEY = 'webedit_imgs_v6';
+  var BAR_KEY = 'webedit_bar_v6';
   var OLD_KEYS = ['maple_rules_v4', 'maple_text_rules_v3'];
   var DEFAULT_SITES = ['maplerelay.com', '*.maplerelay.com'];
   var DEFAULT_RULES = [
@@ -93,6 +95,24 @@ var WEBEDIT = (function () {
   }
   function saveRules(list) { gSet(RULES_KEY, (list || []).filter(function (r) { return r && String(r.from || '').trim(); })); }
 
+  /* 图片链接替换规则：{from: 原图地址, to: 新图地址, note} */
+  function loadImgs() {
+    var list = gGet(IMG_KEY, null);
+    if (!Array.isArray(list)) list = [];
+    return list.filter(function (r) { return r && String(r.from || '').trim() && String(r.to || '').trim(); });
+  }
+  function saveImgs(list) {
+    gSet(IMG_KEY, (list || []).filter(function (r) { return r && String(r.from || '').trim() && String(r.to || '').trim(); }));
+  }
+
+  /* 虚拟地址栏：{on: true/false, text: 'baidu.com'} */
+  function loadBar() {
+    var v = gGet(BAR_KEY, null);
+    if (!v || typeof v !== 'object') v = { on: false, text: 'baidu.com' };
+    return { on: !!v.on, text: String(v.text || 'baidu.com') };
+  }
+  function saveBar(v) { gSet(BAR_KEY, { on: !!v.on, text: String(v.text || 'baidu.com') }); }
+
   function isOn() { return gGet(ON_KEY, true) !== false; }
   function setOn(v) { gSet(ON_KEY, !!v); }
 
@@ -100,9 +120,11 @@ var WEBEDIT = (function () {
 
   return {
     SITES_KEY: SITES_KEY, RULES_KEY: RULES_KEY, NOTE_KEY: NOTE_KEY, ON_KEY: ON_KEY,
+    IMG_KEY: IMG_KEY, BAR_KEY: BAR_KEY,
     gGet: gGet, gSet: gSet,
     loadSites: loadSites, saveSites: saveSites, hostAllowed: hostAllowed, normHost: normHost,
-    DEFAULT_RULES: DEFAULT_RULES, loadRules: loadRules, saveRules: saveRules, isOn: isOn, setOn: setOn, applyHere: applyHere
+    DEFAULT_RULES: DEFAULT_RULES, loadRules: loadRules, saveRules: saveRules, isOn: isOn, setOn: setOn, applyHere: applyHere,
+    loadImgs: loadImgs, saveImgs: saveImgs, loadBar: loadBar, saveBar: saveBar
   };
 })();
 
@@ -185,9 +207,8 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
   let rules = loadRules();
   let enabled = WEBEDIT.isOn();
   let sites = WEBEDIT.loadSites();
-
-  let presetNotes = WEBEDIT.gGet(NOTE_KEY, {});
-  if (!presetNotes || typeof presetNotes !== 'object') presetNotes = {};
+  let imgRules = WEBEDIT.loadImgs();
+  let barCfg = WEBEDIT.loadBar();
 
   const escapeReg = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const SKIP_TAGS = /^(SCRIPT|STYLE|NOSCRIPT|TEXTAREA|INPUT|CODE|PRE)$/;
@@ -263,7 +284,7 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
         const p = node.parentElement;
         if (!p || SKIP_TAGS.test(p.tagName)) return NodeFilter.FILTER_REJECT;
         // 排除脚本自己的面板与按钮，避免搜到自己写的提示文字
-        if (p.closest && p.closest('#maple-panel, #maple-btn, #maple-set')) return NodeFilter.FILTER_REJECT;
+        if (p.closest && p.closest('#maple-panel, #maple-btn, #maple-set, #webedit-bar')) return NodeFilter.FILTER_REJECT;
         return NodeFilter.FILTER_ACCEPT;
       }
     });
@@ -378,9 +399,86 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
     });
   }
 
+  /* ---------- 图片链接替换 ---------- */
+  const IMG_ATTRS = ['src', 'data-src', 'data-original', 'data-lazy-src', 'data-srcset', 'srcset'];
+
+  function absUrl(u) {
+    try { return new URL(u, location.href).href; } catch (e) { return u; }
+  }
+
+  function applyImgRules() {
+    if (!imgRules.length) return;
+    const imgs = document.querySelectorAll('img');
+    if (!imgs.length) return;
+    imgs.forEach(img => {
+      if (img.closest && img.closest('#maple-btn, #maple-panel, #maple-set')) return;   // 不动脚本自己的图标
+      IMG_ATTRS.forEach(attr => {
+        const v = img.getAttribute(attr);
+        if (!v) return;
+        let out = v;
+        imgRules.forEach(rule => {
+          const from = String(rule.from).trim();
+          const to = String(rule.to).trim();
+          if (!from || !to) return;
+          if (attr.indexOf('srcset') !== -1) {
+            out = out.split(',').map(part => {
+              const t = part.trim();
+              if (!t) return part;
+              const bits = t.split(/\s+/);
+              const u = bits[0];
+              if (u === from || absUrl(u) === absUrl(from)) {
+                bits[0] = to;
+                return bits.join(' ');
+              }
+              return part;
+            }).join(',');
+          } else if (out === from || absUrl(out) === absUrl(from)) {
+            out = to;
+          }
+        });
+        if (out !== v) {
+          img.setAttribute(attr, out);
+          // 换主图后把响应式/懒加载的旧地址清掉，否则浏览器可能还停在旧图
+          if (attr === 'src') {
+            img.removeAttribute('srcset');
+            img.removeAttribute('data-srcset');
+          }
+        }
+      });
+    });
+  }
+
+  /* ---------- 虚拟地址栏（页面里画一条假地址栏，只用于显示/截图，不是真地址栏） ---------- */
+  const BAR_ID = 'webedit-bar';
+
+  function withScheme(t) {
+    const s = String(t || '').trim();
+    if (!s) return '';
+    return /^[a-z]+:\/\//i.test(s) ? s : 'https://' + s.replace(/^\/+/, '');
+  }
+
+  function renderFakeBar() {
+    if (enabled === false || !barCfg.on || !String(barCfg.text || '').trim()) {
+      const old = document.getElementById(BAR_ID);
+      if (old) old.remove();
+      return;
+    }
+    if (!document.body) return;
+    let bar = document.getElementById(BAR_ID);
+    if (!bar) {
+      bar = document.createElement('div');
+      bar.id = BAR_ID;
+      bar.innerHTML = '<div class="wb-pill"><span class="wb-lock">🔒</span><span class="wb-url"></span></div>';
+      document.body.appendChild(bar);
+    }
+    bar.querySelector('.wb-url').textContent = withScheme(barCfg.text);
+  }
+
   function processRules() {
     if (enabled === false) return;
     rules.forEach(r => applyRule(r));
+    applyImgRules();
+    renderFakeBar();
   }
 
   /* ---------- 设置页：单独一个标签页（原页面不动），设置页里有「返回」 ---------- */
@@ -523,6 +621,25 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
         </div>
         <div class="card">
           <div class="card-head">
+            <h2>图片替换（按图片地址换成另一张）</h2>
+            <span class="tips">页面上点选更快：面板里点「选图」</span>
+          </div>
+          <table>
+            <thead><tr>
+              <th class="c-from">原图地址（页面上那张）</th>
+              <th class="c-to">换成（新图地址）</th>
+              <th class="c-note">备注（给自己看）</th>
+              <th class="c-del"></th>
+            </tr></thead>
+            <tbody id="ms-imgs"></tbody>
+          </table>
+          <div class="toolbar">
+            <button class="btn" id="ms-addimg">＋ 添加一行</button>
+            <button class="btn primary" id="ms-saveimg">保存图片规则</button>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head">
             <h2>适用网站（只在这些网站改内容）</h2>
             <button class="btn" id="ms-addsite">＋ 加入当前网站</button>
           </div>
@@ -640,11 +757,69 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
       flash(msg || ('已保存 ' + rules.length + ' 条，页面已套用'));
     }
 
+    /* ---- 图片替换规则 ---- */
+    const imgRowsEl = root.querySelector('#ms-imgs');
+    let imgList = WEBEDIT.loadImgs().map(r => ({ from: r.from, to: r.to, note: r.note || '' }));
+
+    function imgRow(item) {
+      const tr = document.createElement('tr');
+      const mk = (cls, ph, val, onInput) => {
+        const td = document.createElement('td');
+        td.className = cls;
+        const inp = document.createElement('input');
+        inp.type = 'text'; inp.placeholder = ph; inp.value = val || '';
+        inp.addEventListener('input', () => onInput(inp.value));
+        td.appendChild(inp);
+        return td;
+      };
+      tr.appendChild(mk('c-from', '例如 https://a.com/a.png', item.from, v => { item.from = v; }));
+      tr.appendChild(mk('c-to', '例如 https://a.com/b.png 或 ./b.png', item.to, v => { item.to = v; }));
+      tr.appendChild(mk('c-note', '备注，可不填', item.note, v => { item.note = v; }));
+      const td4 = document.createElement('td');
+      td4.className = 'c-del';
+      const del = document.createElement('button');
+      del.className = 'del'; del.textContent = '×'; del.title = '删除这一行';
+      del.addEventListener('click', () => {
+        const i = imgList.indexOf(item);
+        if (i > -1) imgList.splice(i, 1);
+        tr.remove();
+      });
+      td4.appendChild(del);
+      tr.appendChild(td4);
+      imgRowsEl.appendChild(tr);
+    }
+
+    function renderImgs() {
+      imgRowsEl.innerHTML = '';
+      imgList.forEach(imgRow);
+    }
+    renderImgs();
+
     root.querySelector('#ms-add').addEventListener('click', () => {
       const item = { from: '', to: '', note: '' };
       list.push(item);
       row(item);
       rowsEl.querySelector('tr:last-child input').focus();
+    });
+    root.querySelector('#ms-addimg').addEventListener('click', () => {
+      const item = { from: '', to: '', note: '' };
+      imgList.push(item);
+      imgRow(item);
+      imgRowsEl.querySelector('tr:last-child input').focus();
+    });
+    root.querySelector('#ms-saveimg').addEventListener('click', () => {
+      const rows = [...imgRowsEl.querySelectorAll('tr')].map(tr => {
+        const ins = tr.querySelectorAll('input');
+        return { from: ins[0].value.trim(), to: ins[1].value.trim(), note: (ins[2] || {}).value || '' };
+      });
+      const bad = rows.find(r => (r.from && !r.to) || (!r.from && r.to));
+      if (bad) { flash('图片规则要成对填：原图地址和新图地址都要填', true); return; }
+      imgList = rows.filter(r => r.from && r.to);
+      WEBEDIT.saveImgs(imgList);
+      imgRules = WEBEDIT.loadImgs();
+      applyImgRules();
+      renderImgs();
+      flash('图片规则已保存（' + imgList.length + ' 条）');
     });
     root.querySelector('#ms-save').addEventListener('click', () => persist());
     root.querySelector('#ms-clear').addEventListener('click', () => {
@@ -782,6 +957,21 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
   #maple-panel button{border:0;border-radius:7px;padding:7px 12px;font-size:12.5px;cursor:pointer;font-family:inherit}
   #maple-panel .primary{background:#1877f2;color:#fff}
   #maple-panel .ghost{background:#eef1f6;color:#333}
+  #maple-panel .sect{padding:9px 14px 11px;border-bottom:1px solid #eee;background:#fbfcfe;display:flex;flex-direction:column;gap:6px}
+  #maple-panel .sect-h{display:flex;justify-content:space-between;align-items:center;font-size:12px;font-weight:600;color:#1a1a1a}
+  #maple-panel .sect-h .mini{font-weight:400;font-size:10.5px;color:#9099a3}
+  #maple-panel .sect input{padding:6px 9px;border:1px solid #d9d9d9;border-radius:7px;font-size:12px;outline:none;font-family:inherit;width:100%;box-sizing:border-box}
+  #maple-panel .sect input:focus{border-color:#1877f2}
+  #maple-panel .sect-btns{display:flex;gap:6px}
+  #maple-panel .sect-btns button{flex:1;padding:6px 8px;font-size:12px}
+  #maple-panel .body{min-height:110px}
+  #webedit-bar{position:fixed;top:0;left:0;right:0;z-index:2147483645;display:flex;align-items:center;
+    height:44px;padding:0 10px;background:#dee1e6;box-shadow:0 1px 3px rgba(0,0,0,.12);
+    font-family:system-ui,-apple-system,"Segoe UI",sans-serif;box-sizing:border-box}
+  #webedit-bar .wb-pill{flex:1;display:flex;align-items:center;gap:7px;height:30px;padding:0 14px;background:#fff;
+    border-radius:999px;box-shadow:inset 0 0 0 1px #f1f3f4;overflow:hidden}
+  #webedit-bar .wb-lock{font-size:11px;opacity:.75;line-height:1}
+  #webedit-bar .wb-url{font-size:13px;color:#202124;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .maple-hl{outline:2px solid #e02424 !important;outline-offset:1px}
   `;
 
@@ -920,7 +1110,6 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
     } else {
       toast('只改了这一处，已保存');
     }
-    renderRules();
     search(key);
   }
 
@@ -932,124 +1121,56 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
     saveRules();
     applyRule(rule);
     toast('全部替换完成，已保存');
-    renderRules();
     search(key);
   }
 
-  /* ---------- 常用金额预设 ---------- */
-  const presetKey = (p) => p.from + '→' + p.to;
-
-  function pageHasValue(v) {
-    const re = NUM_RE.test(v)
-      ? new RegExp('(?<![\\d.])' + escapeReg(v) + '(?![\\d.])')
-      : new RegExp(escapeReg(v));
-    return walkTextNodes(document.body).some(n => re.test(n.nodeValue));
+  /* ---------- 图片链接替换（面板里随手加） ---------- */
+  function addImgRule(from, to) {
+    const f = String(from || '').trim();
+    const t = String(to || '').trim();
+    if (!f || !t) { toast('原图地址和新图地址都要填'); return false; }
+    imgRules = imgRules.filter(r => r.from !== f);
+    imgRules.push({ from: f, to: t, note: '' });
+    WEBEDIT.saveImgs(imgRules);
+    applyImgRules();
+    toast('图片已替换，规则已保存');
+    return true;
   }
 
-  function applyPreset(p) {
-    rules = rules.filter(r => !(r.from === p.from && r.to === p.to && !r.sel));
-    const rule = {
-      from: p.from,
-      to: p.to,
-      whole: false,
-      sel: '',
-      note: presetNotes[presetKey(p)] != null ? presetNotes[presetKey(p)] : (p.note || '')
+  // 点页面上那张图，自动把它的地址填进来（比自己去抓链接靠谱）
+  function pickImage(onPick) {
+    let last = null;
+    const over = (e) => {
+      const img = e.target && e.target.closest ? e.target.closest('img') : null;
+      if (last && last !== img) last.classList.remove('maple-hl');
+      if (img) { img.classList.add('maple-hl'); last = img; }
     };
-    rules.push(rule);
-    saveRules();
-    applyRule(rule);
-    renderPresets();
-    renderRules();
-    toast('已套用 ' + p.from + ' → ' + p.to);
+    const click = (e) => {
+      const img = e.target && e.target.closest ? e.target.closest('img') : null;
+      if (!img) return;
+      e.preventDefault(); e.stopPropagation();
+      clean();
+      onPick(img);
+    };
+    const esc = (e) => { if (e.key === 'Escape') { clean(); toast('已取消选图'); } };
+    function clean() {
+      document.removeEventListener('mouseover', over, true);
+      document.removeEventListener('click', click, true);
+      document.removeEventListener('keydown', esc, true);
+      if (last) last.classList.remove('maple-hl');
+    }
+    document.addEventListener('mouseover', over, true);
+    document.addEventListener('click', click, true);
+    document.addEventListener('keydown', esc, true);
+    toast('点页面上要替换的那张图（Esc 取消）');
   }
 
-  function renderPresets() {
-    const box = document.getElementById('maple-presets');
-    if (!box) return;
-    box.innerHTML = '';
-    if (!PRESET.length) {
-      box.appendChild(el('div', 'ttl', '常用金额：脚本里 PRESET 还没填'));
-      return;
-    }
-    box.appendChild(el('div', 'ttl', '常用金额 · 点「套用」直接改到页面上，备注可自己改'));
-
-    PRESET.forEach(p => {
-      const key = presetKey(p);
-      const note = presetNotes[key] != null ? presetNotes[key] : (p.note || '');
-      const applied = rules.some(r => r.from === p.from && r.to === p.to && !r.sel);
-      const found = pageHasValue(p.from);
-
-      const card = el('div', 'preset');
-
-      const line = el('div', 'line');
-      const left = el('span', 'l');
-      left.appendChild(document.createTextNode(p.from));
-      left.appendChild(el('span', 'arw', ' → '));
-      left.appendChild(document.createTextNode(p.to));
-      line.appendChild(left);
-
-      const btn = el('span', 'btn' + (applied ? ' done' : ''), applied ? '已套用' : '套用');
-      btn.onclick = () => applyPreset(p);
-      line.appendChild(btn);
-      card.appendChild(line);
-
-      const noteRow = el('div', 'note');
-      noteRow.appendChild(document.createTextNode('备注：' + (note || '未填')));
-      if (!found) noteRow.appendChild(el('span', 'miss', '· 当前页没找到该金额'));
-      const edit = el('span', 'edit', '改备注');
-      edit.onclick = (e) => {
-        e.stopPropagation();
-        const v = prompt('这条金额的备注（写给自己看，比如"套餐总价"）', note);
-        if (v === null) return;
-        presetNotes[key] = v;
-        lsSet(NOTE_KEY, presetNotes);
-        // 已套用的同名规则，备注同步过去
-        let touched = false;
-        rules.forEach(r => {
-          if (r.from === p.from && r.to === p.to) { r.note = v; touched = true; }
-        });
-        if (touched) saveRules();
-        renderPresets();
-        renderRules();
-      };
-      noteRow.appendChild(edit);
-      card.appendChild(noteRow);
-
-      box.appendChild(card);
-    });
-  }
-
-  /* ---------- 规则区 ---------- */
-  function renderRules() {
-    const box = document.getElementById('maple-rules');
-    if (!box) return;
-    box.innerHTML = '';
-    const head = el('div', 'sec');
-    head.appendChild(el('span', null, '已保存规则（' + rules.length + '）'));
-    box.appendChild(head);
-
-    if (!rules.length) {
-      box.appendChild(el('div', 'hint', '暂无规则'));
-      return;
-    }
-
-    rules.forEach((r, i) => {
-      const row = el('div', 'row');
-      row.appendChild(el('span', 'frm', String(r.from)));
-      row.appendChild(el('span', null, '→'));
-      row.appendChild(el('span', 'to', String(r.to)));
-      row.appendChild(el('span', 'tag', r.sel ? '定位' : '全局'));
-      if (r.note) row.title = '备注：' + r.note;
-      const del = el('span', 'del', '×');
-      del.title = '删除这条规则';
-      del.onclick = () => {
-        rules.splice(i, 1);
-        saveRules();
-        location.reload();
-      };
-      row.appendChild(del);
-      box.appendChild(row);
-    });
+  /* ---------- 虚拟地址栏 ---------- */
+  function setFakeBar(text, on) {
+    barCfg = { on: on !== false, text: String(text || '').trim() || 'baidu.com' };
+    WEBEDIT.saveBar(barCfg);
+    renderFakeBar();
+    toast(barCfg.on ? '页面顶部已显示：' + withScheme(barCfg.text) : '虚拟地址栏已关闭');
   }
 
   /* ---------- 面板 ---------- */
@@ -1057,7 +1178,6 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
     const p = document.getElementById('maple-panel');
     if (!p) return;
     p.classList.toggle('show', show !== false);
-    if (show !== false) { renderPresets(); renderRules(); }
   }
 
   // 图标：优先用当前站点自己的 logo（favicon），取不到就用画笔图标
@@ -1130,11 +1250,7 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
     panel.appendChild(hd);
 
     panel.appendChild(el('div', 'tip',
-      '第 1 步：输入要改的数字 →「查找」。第 2 步：在结果里点那一条（悬停会在页面高亮）→ 填新值。数字按边界匹配，改 44 不影响 144 / 44.1。'));
-
-    const presetsBox = el('div', 'presets');
-    presetsBox.id = 'maple-presets';
-    panel.appendChild(presetsBox);
+      '数字：输入要改的数字 →「查找」→ 点结果里那一条填新值（数字按边界匹配，改 44 不影响 144 / 44.1）。'));
 
     const srch = el('div', 'srch');
     const input = document.createElement('input');
@@ -1148,15 +1264,76 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
     srch.appendChild(findBtn);
     panel.appendChild(srch);
 
+    /* ---- 图片替换 ---- */
+    const imgSect = el('div', 'sect');
+    const imgHd = el('div', 'sect-h');
+    imgHd.appendChild(el('span', null, '图片替换'));
+    imgHd.appendChild(el('span', 'mini', '点「选图」直接在页面上点那张图'));
+    imgSect.appendChild(imgHd);
+
+    const imgFrom = document.createElement('input');
+    imgFrom.type = 'text'; imgFrom.id = 'maple-img-from';
+    imgFrom.placeholder = '原图地址（点「选图」自动填）';
+    imgSect.appendChild(imgFrom);
+
+    const imgTo = document.createElement('input');
+    imgTo.type = 'text'; imgTo.id = 'maple-img-to';
+    imgTo.placeholder = '换成这张图（完整地址，http 开头或本地路径）';
+    imgSect.appendChild(imgTo);
+
+    const imgBtns = el('div', 'sect-btns');
+    const pickBtn = el('button', 'ghost', '选图');
+    pickBtn.onclick = () => pickImage((img) => {
+      imgFrom.value = absUrl(img.getAttribute('src') || img.currentSrc || img.src || '');
+      imgFrom.title = imgFrom.value;
+      imgTo.focus();
+      toast('已填入这张图的地址，接着填换成哪张');
+    });
+    const imgSave = el('button', 'primary', '保存替换');
+    imgSave.onclick = () => addImgRule(imgFrom.value, imgTo.value);
+    const imgDel = el('button', 'ghost', '删这条');
+    imgDel.onclick = () => {
+      const f = imgFrom.value.trim();
+      if (!f) { toast('先填原图地址'); return; }
+      const before = imgRules.length;
+      imgRules = imgRules.filter(r => r.from !== f);
+      WEBEDIT.saveImgs(imgRules);
+      toast(before === imgRules.length ? '没有这条规则' : '已删除（刷新页面恢复原图）');
+    };
+    imgBtns.appendChild(pickBtn);
+    imgBtns.appendChild(imgSave);
+    imgBtns.appendChild(imgDel);
+    imgSect.appendChild(imgBtns);
+    panel.appendChild(imgSect);
+
+    /* ---- 虚拟地址栏 ---- */
+    const barSect = el('div', 'sect');
+    const barHd = el('div', 'sect-h');
+    barHd.appendChild(el('span', null, '虚拟地址栏'));
+    barHd.appendChild(el('span', 'mini', '页面顶部画一条假地址栏，截图用'));
+    barSect.appendChild(barHd);
+
+    const barInput = document.createElement('input');
+    barInput.type = 'text'; barInput.id = 'maple-bar-text';
+    barInput.placeholder = '例如 baidu.com（显示成 https://baidu.com）';
+    barInput.value = barCfg.text || '';
+    barSect.appendChild(barInput);
+
+    const barBtns = el('div', 'sect-btns');
+    const barOn = el('button', 'primary', '显示');
+    barOn.onclick = () => setFakeBar(barInput.value, true);
+    const barOff = el('button', 'ghost', '关掉');
+    barOff.onclick = () => setFakeBar(barInput.value, false);
+    barBtns.appendChild(barOn);
+    barBtns.appendChild(barOff);
+    barSect.appendChild(barBtns);
+    panel.appendChild(barSect);
+
     const body = el('div', 'body');
     const results = el('div');
     results.id = 'maple-results';
     results.appendChild(el('div', 'hint', '输入要修改的数字，例如 44 / 44.1 / 34.3，点「查找」'));
     body.appendChild(results);
-
-    const rulesBox = el('div');
-    rulesBox.id = 'maple-rules';
-    body.appendChild(rulesBox);
     panel.appendChild(body);
 
     const ft = el('div', 'ft');
@@ -1212,6 +1389,8 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
     rules = loadRules();
     enabled = WEBEDIT.isOn();
     sites = WEBEDIT.loadSites();
+    imgRules = WEBEDIT.loadImgs();
+    barCfg = WEBEDIT.loadBar();
     if (enabled && WEBEDIT.hostAllowed(location.hostname, sites)) {
       processRules();
       initUI();
@@ -1296,6 +1475,8 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
           toast(WEBEDIT.isOn() ? '替换已启用' : '替换已暂停，刷新页面恢复原文');
         });
         GM_addValueChangeListener(WEBEDIT.SITES_KEY, () => { reapply(); });
+        GM_addValueChangeListener(WEBEDIT.IMG_KEY, () => { reapply(); toast('图片规则已更新'); });
+        GM_addValueChangeListener(WEBEDIT.BAR_KEY, () => { reapply(); });
       }
     } catch (e) {}
   }
