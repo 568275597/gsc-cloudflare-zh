@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         网页内容修改
 // @namespace    https://github.com/568275597
-// @version      1.10.0
+// @version      1.11.0
 // @description  在你自己添加的网站上改文字、数字和图片：设置页表格填规则，保存即时生效；支持区间算式（0.01~0.99 → +1.00）；可把页面图换成别的图（按图片地址替换）；面板里可开「虚拟地址栏」，页面顶部显示一条自己写的网址（只显示用，不是真地址栏）；页面打开即已是改后的内容（不闪原文）。顺带解除部分站点的反调试（F12 可用）。默认只对 maplerelay.com 生效，其它网站请在设置页「适用网站」里自己加
 // @author       dayu
 // @match        *://*/*
@@ -29,6 +29,7 @@ var WEBEDIT = (function () {
   var IMG_KEY = 'webedit_imgs_v6';
   var BAR_KEY = 'webedit_bar_v6';
   var SVG_KEY = 'webedit_svgs_v6';
+  var BADGE_KEY = 'webedit_badge_v7';
   var OLD_KEYS = ['maple_rules_v4', 'maple_text_rules_v3'];
   var DEFAULT_SITES = ['maplerelay.com', '*.maplerelay.com'];
   var DEFAULT_RULES = [
@@ -116,6 +117,14 @@ var WEBEDIT = (function () {
     gSet(SVG_KEY, (list || []).filter(function (r) { return r && String(r.to || '').trim(); }));
   }
 
+  /* 加价小字标记：{on: true/false} —— 价格右上角显示 +1 这类小字 */
+  function loadBadge() {
+    var v = gGet(BADGE_KEY, null);
+    if (!v || typeof v !== 'object') v = { on: true };
+    return { on: v.on !== false };
+  }
+  function saveBadge(v) { gSet(BADGE_KEY, { on: !!(v && v.on) }); }
+
   /* 虚拟地址栏：{on: true/false, text: 'baidu.com'} */
   function loadBar() {
     var v = gGet(BAR_KEY, null);
@@ -131,12 +140,12 @@ var WEBEDIT = (function () {
 
   return {
     SITES_KEY: SITES_KEY, RULES_KEY: RULES_KEY, NOTE_KEY: NOTE_KEY, ON_KEY: ON_KEY,
-    IMG_KEY: IMG_KEY, BAR_KEY: BAR_KEY, SVG_KEY: SVG_KEY,
+    IMG_KEY: IMG_KEY, BAR_KEY: BAR_KEY, SVG_KEY: SVG_KEY, BADGE_KEY: BADGE_KEY,
     gGet: gGet, gSet: gSet,
     loadSites: loadSites, saveSites: saveSites, hostAllowed: hostAllowed, normHost: normHost,
     DEFAULT_RULES: DEFAULT_RULES, loadRules: loadRules, saveRules: saveRules, isOn: isOn, setOn: setOn, applyHere: applyHere,
     loadImgs: loadImgs, saveImgs: saveImgs, loadBar: loadBar, saveBar: saveBar,
-    loadSvgs: loadSvgs, saveSvgs: saveSvgs
+    loadSvgs: loadSvgs, saveSvgs: saveSvgs, loadBadge: loadBadge, saveBadge: saveBadge
   };
 })();
 
@@ -221,6 +230,7 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
   let sites = WEBEDIT.loadSites();
   let imgRules = WEBEDIT.loadImgs();
   let svgRules = WEBEDIT.loadSvgs();
+  let badgeCfg = WEBEDIT.loadBadge();
   let barCfg = WEBEDIT.loadBar();
 
   const escapeReg = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -297,7 +307,7 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
         const p = node.parentElement;
         if (!p || SKIP_TAGS.test(p.tagName)) return NodeFilter.FILTER_REJECT;
         // 排除脚本自己的面板与按钮，避免搜到自己写的提示文字
-        if (p.closest && p.closest('#maple-panel, #maple-btn, #maple-set, #webedit-bar')) return NodeFilter.FILTER_REJECT;
+        if (p.closest && p.closest('#maple-panel, #maple-btn, #maple-set, #webedit-bar, .maple-add')) return NodeFilter.FILTER_REJECT;
         return NodeFilter.FILTER_ACCEPT;
       }
     });
@@ -340,11 +350,59 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
   }
 
   // 已处理节点登记（按规则序号），防止 44→144 之类自匹配死循环
-  const done = new WeakMap();
+  let done = new WeakMap();
   // 本脚本自己写进去的值：观察器收到这类变化时不再把节点当成"站点改过"重跑（否则区间加法会越加越大）
   const lastWrite = new WeakMap();
   // 区间算式规则写过什么，防止同一条规则重复累加
-  const rangeWritten = new WeakMap();
+  let rangeWritten = new WeakMap();
+
+  /* ---------- 价格右上角的加价小字（红色 sup，例如 +1） ---------- */
+  const BADGE_CLASS = 'maple-add';
+
+  function fmtDelta(delta) {
+    const abs = Math.abs(delta);
+    let t = String(Math.round(abs * 100) / 100);
+    if (t.indexOf('.') > -1) t = t.replace(/0+$/, '').replace(/\.$/, '');
+    return (delta < 0 ? '-' : '+') + t;
+  }
+
+  function resetCaches() {
+    done = new WeakMap();
+    rangeWritten = new WeakMap();
+  }
+
+  function clearBadges() {
+    try { document.querySelectorAll('.' + BADGE_CLASS).forEach(b => b.remove()); } catch (e) {}
+  }
+
+  function addBadge(node, delta) {
+    if (!badgeCfg.on || !node || !node.parentElement || !isFinite(delta) || Math.abs(delta) < 1e-9) return;
+    const parent = node.parentElement;
+    let sup = null;
+    try { sup = parent.querySelector(':scope > .' + BADGE_CLASS); } catch (e) { sup = null; }
+    const txt = fmtDelta(delta);
+    if (sup) { if (sup.textContent !== txt) sup.textContent = txt; return; }
+    sup = document.createElement('sup');
+    sup.className = BADGE_CLASS;
+    sup.textContent = txt;
+    parent.insertBefore(sup, node.nextSibling);
+  }
+
+  // 只有一个数字的短文本（可带 $ ¥ - 等符号），才算得出加了多少
+  function isSingleNum(t) {
+    const v = String(t == null ? '' : t).trim();
+    if (!v || v.length > 24) return false;
+    const hits = v.match(/\d+(?:\.\d+)?/g) || [];
+    return hits.length === 1;
+  }
+
+  // 整串替换时也想知道加了多少：两边都能当数字读才算
+  function textDelta(oldText, newText) {
+    const a = parseFloat(String(oldText).replace(/[^\d.-]/g, ''));
+    const b = parseFloat(String(newText).replace(/[^\d.-]/g, ''));
+    if (!isFinite(a) || !isFinite(b)) return null;
+    return b - a;
+  }
 
   function applyRangeRule(rule, m) {
     const r = m.range, o = m.op;
@@ -359,6 +417,7 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
         if (rangeWritten.get(node) === node.nodeValue) return;   // 已经是这条规则写出来的结果
         const cur = node.nodeValue;
         let hit = false;
+        let delta = null;
         const v = cur.replace(RANGE_TOKEN, (all, sym, num) => {
           if (r.sym && sym !== r.sym) return all;                 // 指定了币种符就只改带该符号的数字
           const x = parseFloat(num.replace(/,/g, ''));
@@ -367,12 +426,14 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
           const out = fmtNum(calcRange(x, o), dec);
           if (!isFinite(parseFloat(out)) || out === num) return all;
           hit = true;
+          if (delta === null) delta = parseFloat(out) - x;
           return sym + out;
         });
         if (hit && v !== cur) {
           node.nodeValue = v;
           rangeWritten.set(node, v);
           lastWrite.set(node, v);
+          if (delta !== null) addBadge(node, delta);
         }
       });
     });
@@ -406,7 +467,14 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
             v = v.replace(m.re, m.to);
           }
         }
-        if (v !== cur) { node.nodeValue = v; lastWrite.set(node, v); }
+        if (v !== cur) {
+          node.nodeValue = v;
+          lastWrite.set(node, v);
+          if (isSingleNum(cur) && isSingleNum(v)) {
+            const dl = textDelta(cur, v);
+            if (dl !== null) addBadge(node, dl);
+          }
+        }
         set.add(rule);
       });
     });
@@ -1174,6 +1242,8 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
   #webedit-bar .wb-lock{font-size:11px;opacity:.75;line-height:1}
   #webedit-bar .wb-url{font-size:13px;color:#202124;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .maple-hl{outline:2px solid #e02424 !important;outline-offset:1px}
+  sup.maple-add{font-size:9px;line-height:0;font-weight:700;color:#e02424;vertical-align:super;
+    margin-left:1px;letter-spacing:0;font-family:system-ui,-apple-system,"Microsoft YaHei",sans-serif;pointer-events:none}
   `;
 
   let lastResults = [];
@@ -1635,6 +1705,24 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
     paneNum.appendChild(el('div', 'tip',
       '输入要改的数字 →「查找」→ 点结果里那一条填新值。数字按边界匹配：改 44 不影响 144 / 44.1。'));
 
+    const badgeBox = document.createElement('label');
+    badgeBox.style.cssText = 'display:flex;align-items:center;gap:5px;padding:0 14px 7px;font-size:12px;color:#444;cursor:pointer';
+    const badgeChk = document.createElement('input');
+    badgeChk.type = 'checkbox';
+    badgeChk.id = 'maple-badge';
+    badgeChk.checked = badgeCfg.on !== false;
+    badgeChk.style.cssText = 'margin:0';
+    badgeBox.appendChild(badgeChk);
+    badgeBox.appendChild(document.createTextNode('价格右上角显示加了多少钱（红色小字，如 +1）'));
+    paneNum.appendChild(badgeBox);
+    badgeChk.onchange = () => {
+      badgeCfg = { on: badgeChk.checked };
+      WEBEDIT.saveBadge(badgeCfg);
+      if (!badgeCfg.on) { clearBadges(); toast('已关掉加价小字'); return; }
+      // 页面上的数字已经被改过了，原始价格拿不回来，所以刷新一次才会显示
+      toast('已打开，刷新页面后就会显示');
+    };
+
     const srch = el('div', 'srch');
     const input = document.createElement('input');
     input.type = 'text';
@@ -1882,6 +1970,8 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
     sites = WEBEDIT.loadSites();
     imgRules = WEBEDIT.loadImgs();
     svgRules = WEBEDIT.loadSvgs();
+    badgeCfg = WEBEDIT.loadBadge();
+    clearBadges();
     barCfg = WEBEDIT.loadBar();
     if (enabled && WEBEDIT.hostAllowed(location.hostname, sites)) {
       processRules();
