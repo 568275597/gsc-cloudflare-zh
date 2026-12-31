@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         网页内容修改
 // @namespace    https://github.com/568275597
-// @version      1.11.0
+// @version      1.12.0
 // @description  在你自己添加的网站上改文字、数字和图片：设置页表格填规则，保存即时生效；支持区间算式（0.01~0.99 → +1.00）；可把页面图换成别的图（按图片地址替换）；面板里可开「虚拟地址栏」，页面顶部显示一条自己写的网址（只显示用，不是真地址栏）；页面打开即已是改后的内容（不闪原文）。顺带解除部分站点的反调试（F12 可用）。默认只对 maplerelay.com 生效，其它网站请在设置页「适用网站」里自己加
 // @author       dayu
 // @match        *://*/*
@@ -433,7 +433,7 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
           node.nodeValue = v;
           rangeWritten.set(node, v);
           lastWrite.set(node, v);
-          if (delta !== null) addBadge(node, delta);
+          if (delta !== null && rule.badge !== false) addBadge(node, delta);
         }
       });
     });
@@ -470,7 +470,7 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
         if (v !== cur) {
           node.nodeValue = v;
           lastWrite.set(node, v);
-          if (isSingleNum(cur) && isSingleNum(v)) {
+          if (rule.badge !== false && isSingleNum(cur) && isSingleNum(v)) {
             const dl = textDelta(cur, v);
             if (dl !== null) addBadge(node, dl);
           }
@@ -714,7 +714,10 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
   #maple-set td:last-child{border-radius:0 9px 9px 0;border-right:1px solid var(--line)}
   #maple-set td input{width:100%;border:0;background:transparent;padding:10px 12px;font-size:14px;outline:none;font-family:inherit;color:var(--text)}
   #maple-set td input:focus{background:#fff}
-  #maple-set .c-from{width:32%}#maple-set .c-to{width:32%}#maple-set .c-note{width:28%}#maple-set .c-site{width:100%}#maple-set .c-del{width:46px;text-align:center}
+  #maple-set .c-from{width:30%}#maple-set .c-to{width:28%}#maple-set .c-note{width:24%}#maple-set .c-badge{width:12%;text-align:center}
+  #maple-set .c-site{width:100%}#maple-set .c-del{width:46px;text-align:center}
+  #maple-set .c-badge input{width:auto;accent-color:#e02424;transform:scale(1.15);cursor:pointer}
+  #maple-set .c-badge .tag{margin:0 0 0 6px}
   #maple-set .del{border:0;background:transparent;cursor:pointer;color:#a0a7b2;font-size:18px;line-height:1;padding:4px 6px;border-radius:6px}
   #maple-set .del:hover{color:var(--red);background:#fdecea}
   #maple-set .tag{display:inline-block;font-size:10.5px;color:#6b7280;background:#eef1f5;border-radius:5px;padding:1px 6px;margin-left:6px;vertical-align:middle}
@@ -771,6 +774,7 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
               <th class="c-from">查找内容（页面原样显示）</th>
               <th class="c-to">修改内容（替换为）</th>
               <th class="c-note">备注（给自己看）</th>
+              <th class="c-badge">红色小字（+多少）</th>
               <th class="c-del"></th>
             </tr></thead>
             <tbody id="ms-rows"></tbody>
@@ -845,6 +849,7 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
             • <b>区间算式</b>：查找填 <code>0.01~0.99</code>、修改填 <code>+1.00</code>，页面上这个区间里的每个数字都自动重算（<code>0.03→1.03</code>、<code>0.1→1.1</code>）。想只改带币种符的，写成 <code>$0.01~$0.99</code>。算式支持 <code>+</code> <code>-</code> <code>*</code> <code>/</code>，也可以写 <code>加1.00</code>、<code>乘2</code>。<br>
             • <b>带符号 / 单位</b>（<code>-¥4.40</code>、<code>44 GB</code>）按整串文字匹配，写全整串最准；想保留符号就把修改内容写成 <code>-¥0.00</code>。<br>
             • 查找内容要和页面显示的一模一样（含 <code>¥</code>、<code>-</code>、空格）。<br>
+            • 「红色小字」列：勾上这条，改完的价格右上角会显示加了多少钱（<code>$0.03→$1.03</code> 显示 <code>+1</code>，<code>83.60→138.00</code> 显示 <code>+54.4</code>）；不勾就只改数字、不加标记。<br>
             • 只改可见文字；canvas 里画的数字改不到；svg 图形（logo/图标）不是文字，用下面「图形替换」那张表改。<br>
             • 规则和网站列表都存在本机篡改猴里，所有网站共用，不上传任何服务器。<br>• 改完刷新页面生效；「启用替换」关掉后刷新页面即恢复原文。
           </div>
@@ -858,8 +863,8 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
     const onEl = root.querySelector('#ms-on');
     const NUM = /^-?\d+(?:\.\d+)?$/;
 
-    let list = rules.map(r => ({ from: r.from, to: r.to == null ? '' : r.to, note: r.note || '' }));
-    if (!list.length) list = PRESET.map(p => ({ from: p.from, to: p.to, note: p.note || '' }));
+    let list = rules.map(r => ({ from: r.from, to: r.to == null ? '' : r.to, note: r.note || '', badge: r.badge !== false }));
+    if (!list.length) list = PRESET.map(p => ({ from: p.from, to: p.to, note: p.note || '', badge: true }));
     onEl.checked = enabled !== false;
 
     function flash(msg, err) {
@@ -903,6 +908,17 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
       i3.addEventListener('input', () => { item.note = i3.value; });
       td3.appendChild(i3);
 
+      // 这一条要不要在价格右上角显示「+1」这种红色小字
+      const tdB = document.createElement('td');
+      tdB.className = 'c-badge';
+      const cb = document.createElement('input');
+      cb.type = 'checkbox';
+      cb.checked = item.badge !== false;
+      cb.title = '勾上：这条规则改完的价格右上角显示加了多少钱';
+      cb.addEventListener('change', () => { item.badge = cb.checked; });
+      tdB.appendChild(cb);
+      tr.appendChild(tdB);
+
       const td4 = document.createElement('td');
       td4.className = 'c-del';
       const del = document.createElement('button');
@@ -931,11 +947,11 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
       if (bad) { flash('「' + bad.from + '」没有填修改内容', true); return; }
       const badRange = list.find(r => String(r.from || '').trim() && parseRange(r.from) && !parseOp(r.to));
       if (badRange) { flash('「' + badRange.from + '」是区间，修改内容要写算式：+1.00 / -0.5 / *2 / /2', true); return; }
-      rules = cleaned.map(r => ({ from: r.from, to: r.to, note: r.note || '' }));
+      rules = cleaned.map(r => ({ from: r.from, to: r.to, note: r.note || '', badge: r.badge !== false }));
       saveRules();
       enabled = onEl.checked;
       lsSet(ON_KEY, enabled);
-      list = rules.map(r => ({ from: r.from, to: r.to == null ? '' : r.to, note: r.note || '' }));
+      list = rules.map(r => ({ from: r.from, to: r.to == null ? '' : r.to, note: r.note || '', badge: r.badge !== false }));
       render();
       flash(msg || ('已保存 ' + rules.length + ' 条，页面已套用'));
     }
@@ -1369,6 +1385,7 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
       from: key,
       to: next.trim(),
       whole: false,
+      badge: true,
       sel: item.sel || ''
     };
     rules.push(rule);
@@ -1387,7 +1404,7 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
   function changeAll(key) {
     const next = prompt('把页面上所有「' + key + '」统一改成：', '');
     if (next === null || next.trim() === '') return;
-    const rule = { from: key, to: next.trim(), whole: false, sel: '' };
+    const rule = { from: key, to: next.trim(), whole: false, badge: true, sel: '' };
     rules.push(rule);
     saveRules();
     applyRule(rule);
