@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         网页内容修改
 // @namespace    https://github.com/568275597
-// @version      1.9.0
+// @version      1.9.1
 // @description  在你自己添加的网站上改文字、数字和图片：设置页表格填规则，保存即时生效；支持区间算式（0.01~0.99 → +1.00）；可把页面图换成别的图（按图片地址替换）；面板里可开「虚拟地址栏」，页面顶部显示一条自己写的网址（只显示用，不是真地址栏）；页面打开即已是改后的内容（不闪原文）。顺带解除部分站点的反调试（F12 可用）。默认只对 maplerelay.com 生效，其它网站请在设置页「适用网站」里自己加
 // @author       dayu
 // @match        *://*/*
@@ -512,12 +512,17 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
 
   function closeSettings() {
     const el = document.getElementById('maple-set');
-    if (el) el.remove();
+    if (el) {
+      try { document.body.style.overflow = el.__prevOverflow || ''; } catch (e) {}
+      el.remove();
+    }
+    try { document.body.style.overflow = ''; } catch (e) {}
   }
 
   // 设置页里的「返回原来的页面」：本页是脚本新开的标签，直接关掉；关不掉就跳回不带参数的地址
   function backFromSettings() {
     const el = document.getElementById('maple-set');
+    if (el && el.dataset.mode !== 'tab') { closeSettings(); return; }
     if (el && el.dataset.mode === 'tab') {
       try { (window.__weRawClose || window.close).call(window); } catch (e) {}
       setTimeout(() => {
@@ -530,15 +535,10 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
     closeSettings();
   }
 
+  // 默认在本页铺全屏浮层：不触发站点路由、不怕弹窗拦截，原页面内容不销毁，关掉就回来
   function openSettingsPage() {
-    // 已经是设置页：当作返回
     if (isSettingsUrl()) { backFromSettings(); return; }
     if (document.getElementById('maple-set')) { closeSettings(); return; }
-
-    let win = null;
-    try { win = window.open(settingsUrl(), '_blank'); } catch (e) {}
-    if (win) return;   // 新标签页打开成功，原页面保持原样
-    // 被弹窗拦截就在本页铺浮层兜底
     if (!document.body) {
       document.addEventListener('DOMContentLoaded', () => renderSettingsPage('overlay'), { once: true });
       return;
@@ -546,9 +546,17 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
     renderSettingsPage('overlay');
   }
 
+  // 想在新标签里改（原页面完全不动）才用这个
+  function openSettingsTab() {
+    let win = null;
+    try { win = window.open(settingsUrl(), '_blank'); } catch (e) {}
+    if (!win) { toast('新标签被浏览器拦了，就用当前这个设置界面'); return; }
+    closeSettings();
+  }
+
   const SET_CSS = `
   #maple-set{--bg:#f6f7f9;--line:#e6e8eb;--text:#1c1f23;--muted:#6b7280;--blue:#1877f2;--red:#d93025;--green:#15803d;
-    position:fixed;inset:0;z-index:2147483646;overflow:auto;background:var(--bg);color:var(--text);
+    position:fixed;inset:0;z-index:2147483647;overflow:auto;background:var(--bg);color:var(--text);
     font:14px/1.6 system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif}
   #maple-set.tab{position:static;min-height:100vh;z-index:auto}
   #maple-set .topbar{position:sticky;top:0;z-index:5;background:#fff;border-bottom:1px solid var(--line);
@@ -607,10 +615,11 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
     root.id = 'maple-set';
     root.dataset.mode = mode;
     if (mode === 'tab') root.className = 'tab';
+    if (mode !== 'tab') { try { root.__prevOverflow = document.body.style.overflow; document.body.style.overflow = 'hidden'; } catch (e) {} }
     root.innerHTML = `
       <div class="topbar">
-        <div>改完点右边「返回」，这个设置页会关掉，原页面还在</div>
-        <div class="r"><button class="btn" id="ms-back2">← 返回原来的页面</button></div>
+        <div>改完点右边「返回」，这个设置界面会关掉，原页面还在</div>
+        <div class="r"><button class="btn" id="ms-newtab">↗ 在新标签打开</button><button class="btn" id="ms-back2">← 返回原来的页面</button></div>
       </div>
       <div class="wrap">
         <h1>网页内容修改 · 设置</h1>
@@ -862,6 +871,10 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
       flash('已恢复默认');
     });
     root.querySelector('#ms-close').addEventListener('click', backFromSettings);
+    root.querySelector('#ms-newtab').addEventListener('click', () => {
+      if (mode === 'tab') { flash('已经在新标签里了'); return; }
+      openSettingsTab();
+    });
     root.querySelector('#ms-back2').addEventListener('click', backFromSettings);
     root.addEventListener('keydown', (e) => { if (e.key === 'Escape') backFromSettings(); });
 
@@ -1517,8 +1530,28 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
     }
     try { document.title = '网页内容修改 · 设置'; } catch (e) {}
     // 先挡一轮，避免站点 mount 时又铺满屏幕
-    document.body.innerHTML = '';
-    renderSettingsPage('tab');
+    try {
+      document.body.innerHTML = '';
+      renderSettingsPage('tab');
+    } catch (err) {
+      try {
+        document.body.innerHTML = '';
+        const fb = document.createElement('div');
+        fb.id = 'maple-set';
+        fb.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:#fff;color:#1c1f23;'
+          + 'padding:40px;font:14px/1.8 system-ui,"Microsoft YaHei",sans-serif';
+        fb.innerHTML = '<h2>网页内容修改 · 设置</h2><p>设置界面没能渲染出来：'
+          + String(err && err.message || err).replace(/</g, '&lt;') + '</p>'
+          + '<p>回原页面，点左下角图标 → 面板底部「设置页」，用本页浮层改即可。</p>';
+        document.body.appendChild(fb);
+      } catch (e2) {}
+    }
+    // 站点脚本有时会把 body 清空，隔一会儿检查一次，没了就重画
+    [300, 1000, 2500].forEach(t => setTimeout(() => {
+      if (!document.getElementById('maple-set')) {
+        try { renderSettingsPage('tab'); } catch (e) {}
+      }
+    }, t));
     const guard = new MutationObserver((muts) => {
       muts.forEach(m => {
         m.addedNodes && m.addedNodes.forEach(n => {
