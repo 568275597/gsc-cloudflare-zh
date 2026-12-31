@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         网页内容修改
 // @namespace    https://github.com/568275597
-// @version      1.9.3
+// @version      1.10.0
 // @description  在你自己添加的网站上改文字、数字和图片：设置页表格填规则，保存即时生效；支持区间算式（0.01~0.99 → +1.00）；可把页面图换成别的图（按图片地址替换）；面板里可开「虚拟地址栏」，页面顶部显示一条自己写的网址（只显示用，不是真地址栏）；页面打开即已是改后的内容（不闪原文）。顺带解除部分站点的反调试（F12 可用）。默认只对 maplerelay.com 生效，其它网站请在设置页「适用网站」里自己加
 // @author       dayu
 // @match        *://*/*
@@ -28,6 +28,7 @@ var WEBEDIT = (function () {
   var ON_KEY = 'webedit_on_v5';
   var IMG_KEY = 'webedit_imgs_v6';
   var BAR_KEY = 'webedit_bar_v6';
+  var SVG_KEY = 'webedit_svgs_v6';
   var OLD_KEYS = ['maple_rules_v4', 'maple_text_rules_v3'];
   var DEFAULT_SITES = ['maplerelay.com', '*.maplerelay.com'];
   var DEFAULT_RULES = [
@@ -105,6 +106,16 @@ var WEBEDIT = (function () {
     gSet(IMG_KEY, (list || []).filter(function (r) { return r && String(r.from || '').trim() && String(r.to || '').trim(); }));
   }
 
+  /* 图形（SVG）替换规则：{sel?, from: 原代码片段或整段, to: 新代码, note} */
+  function loadSvgs() {
+    var list = gGet(SVG_KEY, null);
+    if (!Array.isArray(list)) list = [];
+    return list.filter(function (r) { return r && String(r.to || '').trim(); });
+  }
+  function saveSvgs(list) {
+    gSet(SVG_KEY, (list || []).filter(function (r) { return r && String(r.to || '').trim(); }));
+  }
+
   /* 虚拟地址栏：{on: true/false, text: 'baidu.com'} */
   function loadBar() {
     var v = gGet(BAR_KEY, null);
@@ -120,11 +131,12 @@ var WEBEDIT = (function () {
 
   return {
     SITES_KEY: SITES_KEY, RULES_KEY: RULES_KEY, NOTE_KEY: NOTE_KEY, ON_KEY: ON_KEY,
-    IMG_KEY: IMG_KEY, BAR_KEY: BAR_KEY,
+    IMG_KEY: IMG_KEY, BAR_KEY: BAR_KEY, SVG_KEY: SVG_KEY,
     gGet: gGet, gSet: gSet,
     loadSites: loadSites, saveSites: saveSites, hostAllowed: hostAllowed, normHost: normHost,
     DEFAULT_RULES: DEFAULT_RULES, loadRules: loadRules, saveRules: saveRules, isOn: isOn, setOn: setOn, applyHere: applyHere,
-    loadImgs: loadImgs, saveImgs: saveImgs, loadBar: loadBar, saveBar: saveBar
+    loadImgs: loadImgs, saveImgs: saveImgs, loadBar: loadBar, saveBar: saveBar,
+    loadSvgs: loadSvgs, saveSvgs: saveSvgs
   };
 })();
 
@@ -208,6 +220,7 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
   let enabled = WEBEDIT.isOn();
   let sites = WEBEDIT.loadSites();
   let imgRules = WEBEDIT.loadImgs();
+  let svgRules = WEBEDIT.loadSvgs();
   let barCfg = WEBEDIT.loadBar();
 
   const escapeReg = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -466,6 +479,59 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
     });
   }
 
+  /* ---------- 图形（SVG 轮廓）替换 ----------
+     path 的 d / polygon 的 points 里那一长串是【坐标】，不是文字，所以「改数字」抓不到。
+     规则两种写法：
+       ① 带 sel：只改这一个图形，from 留空 = 整段换成 to；from 有值 = 在这个图形里把 from 换成 to
+       ② 不带 sel：全站范围，把 from 这一小段坐标换成 to
+  ------------------------------------------------------------ */
+  const VEC_ATTRS = ['d', 'points'];
+
+  function applySvgRules() {
+    if (!svgRules.length) return;
+    svgRules.forEach(rule => {
+      const to = String(rule.to == null ? '' : rule.to);
+      const from = String(rule.from == null ? '' : rule.from);
+      if (!to) return;
+
+      if (rule.sel) {
+        let els = [];
+        try { els = [...document.querySelectorAll(rule.sel)]; } catch (e) { return; }
+        els.forEach(elm => {
+          if (!elm || elm.nodeType !== 1) return;
+          if (!elm.hasAttribute('d') && !elm.hasAttribute('points') && elm.querySelector) {
+            const inner = elm.querySelector('path[d], polygon[points], polyline[points], [d], [points]');
+            if (inner) elm = inner;      // 规则指向整个 <svg> 时，改它里面第一个带坐标的图形
+          }
+          const attrName = elm.hasAttribute('points') ? 'points' : 'd';
+          const cur = elm.getAttribute(attrName);
+          if (cur == null) {
+            if (!from) elm.setAttribute('d', to);
+            return;
+          }
+          if (!from) { if (cur !== to) elm.setAttribute(attrName, to); return; }
+          if (cur.indexOf(from) === -1) return;
+          const next = cur.split(from).join(to);
+          if (next !== cur) elm.setAttribute(attrName, next);
+        });
+        return;
+      }
+
+      if (!from) return;   // 没指定图形、也没给原片段，无从下手
+      let nodes = [];
+      try { nodes = [...document.querySelectorAll('svg [d], svg [points], svg path')]; } catch (e) { return; }
+      nodes.forEach(elm => {
+        if (elm.closest && elm.closest('#maple-btn, #maple-panel, #maple-set')) return;
+        VEC_ATTRS.forEach(a => {
+          const v = elm.getAttribute(a);
+          if (!v || v.indexOf(from) === -1) return;
+          const next = v.split(from).join(to);
+          if (next !== v) elm.setAttribute(a, next);
+        });
+      });
+    });
+  }
+
   /* ---------- 虚拟地址栏（页面里画一条假地址栏，只用于显示/截图，不是真地址栏） ---------- */
   const BAR_ID = 'webedit-bar';
 
@@ -498,6 +564,7 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
     if (enabled === false) return;
     rules.forEach(r => applyRule(r));
     applyImgRules();
+    applySvgRules();
     renderFakeBar();
   }
 
@@ -669,6 +736,25 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
         </div>
         <div class="card">
           <div class="card-head">
+            <h2>图形替换（SVG 轮廓代码 d / points）</h2>
+            <span class="tips">页面上点选更快：面板「改图形」→ ① 点选图形</span>
+          </div>
+          <table>
+            <thead><tr>
+              <th class="c-from">原代码（整段 d，或要换的一小段坐标）</th>
+              <th class="c-to">新代码</th>
+              <th class="c-note">限定图形（可空；空 = 全站按片段替换）</th>
+              <th class="c-del"></th>
+            </tr></thead>
+            <tbody id="ms-svgs"></tbody>
+          </table>
+          <div class="toolbar">
+            <button class="btn" id="ms-addsvg">＋ 添加一行</button>
+            <button class="btn primary" id="ms-savesvg">保存图形规则</button>
+          </div>
+        </div>
+        <div class="card">
+          <div class="card-head">
             <h2>适用网站（只在这些网站改内容）</h2>
             <button class="btn" id="ms-addsite">＋ 加入当前网站</button>
           </div>
@@ -691,7 +777,7 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
             • <b>区间算式</b>：查找填 <code>0.01~0.99</code>、修改填 <code>+1.00</code>，页面上这个区间里的每个数字都自动重算（<code>0.03→1.03</code>、<code>0.1→1.1</code>）。想只改带币种符的，写成 <code>$0.01~$0.99</code>。算式支持 <code>+</code> <code>-</code> <code>*</code> <code>/</code>，也可以写 <code>加1.00</code>、<code>乘2</code>。<br>
             • <b>带符号 / 单位</b>（<code>-¥4.40</code>、<code>44 GB</code>）按整串文字匹配，写全整串最准；想保留符号就把修改内容写成 <code>-¥0.00</code>。<br>
             • 查找内容要和页面显示的一模一样（含 <code>¥</code>、<code>-</code>、空格）。<br>
-            • 只改可见文字，canvas / svg 图表里画的数字改不到。<br>
+            • 只改可见文字；canvas 里画的数字改不到；svg 图形（logo/图标）不是文字，用下面「图形替换」那张表改。<br>
             • 规则和网站列表都存在本机篡改猴里，所有网站共用，不上传任何服务器。<br>• 改完刷新页面生效；「启用替换」关掉后刷新页面即恢复原文。
           </div>
         </div>
@@ -856,6 +942,65 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
       renderImgs();
       flash('图片规则已保存（' + imgList.length + ' 条）');
     });
+    /* ---- 图形（SVG）规则 ---- */
+    const svgRowsEl = root.querySelector('#ms-svgs');
+    let svgList = WEBEDIT.loadSvgs().map(r => ({ from: r.from || '', to: r.to || '', note: r.note || '', sel: r.sel || '' }));
+
+    function svgRow(item) {
+      const tr = document.createElement('tr');
+      const mk = (cls, ph, val, onInput) => {
+        const td = document.createElement('td');
+        td.className = cls;
+        const inp = document.createElement('input');
+        inp.type = 'text'; inp.placeholder = ph; inp.value = val || '';
+        inp.addEventListener('input', () => onInput(inp.value));
+        td.appendChild(inp);
+        return td;
+      };
+      tr.appendChild(mk('c-from', '整段 M92.38 ... 或一小段 H192.691V47', item.from, v => { item.from = v; }));
+      tr.appendChild(mk('c-to', '替换成的新代码', item.to, v => { item.to = v; }));
+      tr.appendChild(mk('c-note', '元素路径，可空', item.sel, v => { item.sel = v; }));
+      const td4 = document.createElement('td');
+      td4.className = 'c-del';
+      const del = document.createElement('button');
+      del.className = 'del'; del.textContent = '×'; del.title = '删除这一行';
+      del.addEventListener('click', () => {
+        const i = svgList.indexOf(item);
+        if (i > -1) svgList.splice(i, 1);
+        tr.remove();
+      });
+      td4.appendChild(del);
+      tr.appendChild(td4);
+      svgRowsEl.appendChild(tr);
+    }
+    function renderSvgs() { svgRowsEl.innerHTML = ''; svgList.forEach(svgRow); }
+    renderSvgs();
+
+    root.querySelector('#ms-addsvg').addEventListener('click', () => {
+      const item = { from: '', to: '', note: '', sel: '' };
+      svgList.push(item);
+      svgRow(item);
+      svgRowsEl.querySelector('tr:last-child input').focus();
+    });
+    root.querySelector('#ms-savesvg').addEventListener('click', () => {
+      const trs = [...svgRowsEl.querySelectorAll('tr')];
+      trs.forEach((tr, i) => {
+        const ins = tr.querySelectorAll('input');
+        if (!svgList[i]) svgList[i] = { from: '', to: '', note: '', sel: '' };
+        svgList[i].from = ins[0].value.trim();
+        svgList[i].to = ins[1].value.trim();
+        svgList[i].sel = (ins[2] || {}).value ? ins[2].value.trim() : '';
+      });
+      const bad = svgList.find(r => !r.to || (!r.sel && !r.from));
+      if (bad) { flash('每条都要有「新代码」；没有限定图形时还要填「原代码」', true); return; }
+      svgList = svgList.filter(r => r.to);
+      WEBEDIT.saveSvgs(svgList);
+      svgRules = WEBEDIT.loadSvgs();
+      applySvgRules();
+      renderSvgs();
+      flash('图形规则已保存（' + svgList.length + ' 条）');
+    });
+
     root.querySelector('#ms-save').addEventListener('click', () => persist());
     root.querySelector('#ms-clear').addEventListener('click', () => {
       if (!confirm('清空全部规则？')) return;
@@ -1012,6 +1157,11 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
   #maple-panel .sect-h{display:flex;justify-content:space-between;align-items:center;font-size:12px;font-weight:600;color:#1a1a1a}
   #maple-panel .sect-h .mini{font-weight:400;font-size:10.5px;color:#9099a3}
   #maple-panel .sect input{padding:6px 9px;border:1px solid #d9d9d9;border-radius:7px;font-size:12px;outline:none;font-family:inherit;width:100%;box-sizing:border-box}
+  #maple-panel .sect textarea{padding:6px 9px;border:1px solid #d9d9d9;border-radius:7px;font-size:11px;line-height:1.45;
+    outline:none;font-family:ui-monospace,Consolas,monospace;width:100%;box-sizing:border-box;resize:vertical;min-height:52px;color:#333}
+  #maple-panel .sect textarea:focus{border-color:#1877f2}
+  svg.maple-pick{outline:2px dashed #1877f2 !important;outline-offset:2px}
+  .maple-hl-svg{outline:2px solid #e02424 !important;outline-offset:2px}
   #maple-panel .sect input:focus{border-color:#1877f2}
   #maple-panel .sect-btns{display:flex;gap:6px}
   #maple-panel .sect-btns button{flex:1;padding:6px 8px;font-size:12px}
@@ -1260,6 +1410,111 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
     setTimeout(markAll, 600);
   }
 
+  /* ---------- 图形的点选与保存 ---------- */
+  function addSvgRule(from, to, sel) {
+    const f = String(from || '').trim();
+    const t = String(to || '').trim();
+    if (!t) { toast('「新代码」要填'); return false; }
+    if (!sel && !f) { toast('要么点「① 点选图形」，要么在上面填一段原代码'); return false; }
+    svgRules = svgRules.filter(r => !(String(r.from || '') === f && String(r.sel || '') === (sel || '')));
+    const rule = { from: f, to: t, note: '' };
+    if (sel) rule.sel = sel;
+    svgRules.push(rule);
+    WEBEDIT.saveSvgs(svgRules);
+    applySvgRules();
+    toast('图形已替换，规则已保存');
+    return true;
+  }
+
+  // 精确到「带坐标的那个子元素」，例如 svg#logo > path:nth-of-type(1)
+  function vecSelector(el) {
+    if (!el || el.nodeType !== 1) return '';
+    if (el.id) {
+      try { if (document.querySelectorAll('#' + el.id).length === 1) return '#' + el.id; } catch (e) {}
+    }
+    const tag = el.tagName.toLowerCase();
+    const parent = el.parentElement;
+    if (parent) {
+      const sibs = [...parent.children].filter(c => c.tagName === el.tagName);
+      const nth = sibs.length > 1 ? ':nth-of-type(' + (sibs.indexOf(el) + 1) + ')' : '';
+      let base = '';
+      if (parent.id) base = '#' + parent.id;
+      else if (parent.tagName.toLowerCase() === 'svg') base = buildSelector(parent);
+      if (base) {
+        const cand = base + ' > ' + tag + nth;
+        try { if (document.querySelectorAll(cand).length) return cand; } catch (e) {}
+      }
+    }
+    return buildSelector(el);
+  }
+
+  // 只在没有选到图形元素时用作兜底：取 svg 里第一个带坐标的元素
+  function firstVector(svg) {
+    if (!svg) return null;
+    return svg.querySelector('path[d], polygon[points], polyline[points], [d], [points]');
+  }
+
+  function pickSvg(onPick) {
+    const SKIP = '#maple-btn, #maple-panel, #maple-set, #webedit-bar, #webedit-pick-tip';
+    let last = null;
+    const tip = document.createElement('div');
+    tip.id = 'webedit-pick-tip';
+    tip.textContent = '点一下要修改的那个图形（SVG）· Esc 取消';
+    document.body.appendChild(tip);
+    document.body.classList.add('maple-picking');
+
+    const markAll = () => {
+      document.querySelectorAll('svg').forEach(sv => {
+        if (sv.closest && sv.closest(SKIP)) return;
+        if (!sv.querySelector('[d], [points]')) return;
+        sv.classList.add('maple-pick');
+      });
+    };
+    markAll();
+
+    const vecOf = (t) => {
+      if (!t || !t.closest) return null;
+      const own = t.closest('[d], [points]');
+      if (own && own.closest('svg')) return own;
+      const sv = t.closest('svg');
+      return firstVector(sv);
+    };
+
+    const over = (e) => {
+      const sv = vecOf(e.target);
+      const box = sv ? sv.closest('svg') : null;
+      if (last && last !== box) last.classList.remove('maple-hl-svg');
+      if (box && !(box.closest && box.closest(SKIP))) { box.classList.add('maple-hl-svg'); last = box; }
+    };
+    const click = (e) => {
+      const t = e.target;
+      if (t && t.closest && t.closest(SKIP)) return;
+      const el2 = vecOf(t);
+      if (!el2) { toast('这里不是图形，换一个点'); return; }
+      const attrName = el2.hasAttribute('points') ? 'points' : 'd';
+      const code = el2.getAttribute(attrName) || '';
+      if (!code) { toast('这个图形没有坐标代码，换一个点'); return; }
+      e.preventDefault(); e.stopPropagation();
+      clean();
+      onPick({ code, sel: vecSelector(el2), el: el2 });
+    };
+    const esc = (e) => { if (e.key === 'Escape') { clean(); toast('已取消选图'); } };
+
+    function clean() {
+      document.removeEventListener('mouseover', over, true);
+      document.removeEventListener('click', click, true);
+      document.removeEventListener('keydown', esc, true);
+      document.body.classList.remove('maple-picking');
+      if (last) last.classList.remove('maple-hl-svg');
+      document.querySelectorAll('svg.maple-pick').forEach(i => i.classList.remove('maple-pick'));
+      tip.remove();
+    }
+    document.addEventListener('mouseover', over, true);
+    document.addEventListener('click', click, true);
+    document.addEventListener('keydown', esc, true);
+    setTimeout(markAll, 600);
+  }
+
   /* ---------- 虚拟地址栏 ---------- */
   function setFakeBar(text, on) {
     barCfg = { on: on !== false, text: String(text || '').trim() || 'baidu.com' };
@@ -1355,21 +1610,26 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
     const tabs = el('div', 'tabs');
     const tabNum = el('span', 'tab on', '改数字');
     const tabImg = el('span', 'tab', '改图片 / 地址栏');
+    const tabSvg = el('span', 'tab', '改图形');
     tabs.appendChild(tabNum);
     tabs.appendChild(tabImg);
+    tabs.appendChild(tabSvg);
     panel.appendChild(tabs);
 
     const paneNum = el('div', 'pane on');
     const paneImg = el('div', 'pane');
 
-    function switchTab(toImg) {
-      tabNum.classList.toggle('on', !toImg);
-      tabImg.classList.toggle('on', toImg);
-      paneNum.classList.toggle('on', !toImg);
-      paneImg.classList.toggle('on', toImg);
+    const paneSvg = el('div', 'pane');
+    function switchTab(to) {
+      const name = (typeof to === 'string') ? to : (to ? 'img' : 'num');
+      [['num', tabNum, paneNum], ['img', tabImg, paneImg], ['svg', tabSvg, paneSvg]].forEach(([n, tb, pn]) => {
+        tb.classList.toggle('on', n === name);
+        pn.classList.toggle('on', n === name);
+      });
     }
-    tabNum.onclick = () => switchTab(false);
-    tabImg.onclick = () => switchTab(true);
+    tabNum.onclick = () => switchTab('num');
+    tabImg.onclick = () => switchTab('img');
+    tabSvg.onclick = () => switchTab('svg');
 
     /* ---- 页签一：改数字 ---- */
     paneNum.appendChild(el('div', 'tip',
@@ -1467,7 +1727,56 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
       '只是页面里画出来的一条，浏览器真地址栏改不了。配合 F11 全屏或 chrome --app 窗口，屏幕上就只剩这一条。'));
     paneImg.appendChild(barSect);
 
+    /* ---- 页签三：改图形（SVG） ---- */
+    const svgSect = el('div', 'sect');
+    const svgHd = el('div', 'sect-h');
+    svgHd.appendChild(el('span', null, '图形（SVG 轮廓）替换'));
+    svgHd.appendChild(el('span', 'mini', 'd / points 里是坐标，不是文字'));
+    svgSect.appendChild(svgHd);
+
+    const svgFrom = document.createElement('textarea');
+    svgFrom.id = 'maple-svg-from';
+    svgFrom.rows = 2;
+    svgFrom.placeholder = '原代码：点「① 点选图形」自动填整段；也可以只填要换的一小段坐标';
+    svgSect.appendChild(svgFrom);
+
+    const svgTo = document.createElement('textarea');
+    svgTo.id = 'maple-svg-to';
+    svgTo.rows = 2;
+    svgTo.placeholder = '新代码：整段新的 d，或替换后的一小段坐标';
+    svgSect.appendChild(svgTo);
+
+    const svgBtns = el('div', 'sect-btns');
+    let svgSel = '';
+    const svgPick = el('button', 'ghost', '① 点选图形');
+    svgPick.onclick = () => pickSvg((p) => {
+      svgFrom.value = p.code;
+      svgTo.value = '';
+      svgSel = p.sel;
+      svgTo.focus();
+      toast(p.sel ? '已填入这个图形的代码，下面粘新代码' : '这个图形没法唯一定位，改成填一小段坐标做片段替换');
+    });
+    const svgSave = el('button', 'primary', '② 保存替换');
+    svgSave.onclick = () => { if (addSvgRule(svgFrom.value, svgTo.value, svgSel)) { svgSel = ''; } };
+    const svgDel = el('button', 'ghost', '删这条');
+    svgDel.onclick = () => {
+      const f = svgFrom.value.trim();
+      const before = svgRules.length;
+      svgRules = svgRules.filter(r => String(r.from || '') !== f);
+      WEBEDIT.saveSvgs(svgRules);
+      applySvgRules();
+      toast(before === svgRules.length ? '没有这条规则' : '已删除（刷新页面恢复原图）');
+    };
+    svgBtns.appendChild(svgPick);
+    svgBtns.appendChild(svgSave);
+    svgBtns.appendChild(svgDel);
+    svgSect.appendChild(svgBtns);
+    svgSect.appendChild(el('div', 'mini2',
+      '点「① 点选图形」后，页面上每个图形都会描蓝虚线，点哪个取哪个。这里的数字是坐标，单改某个数会让形状歪掉；要换成别的字形/图标，用设计工具导出 SVG，把整段 d 粘到「新代码」里。'));
+    paneSvg.appendChild(svgSect);
+
     panel.appendChild(paneImg);
+    panel.appendChild(paneSvg);
 
     const ft = el('div', 'ft');
     const allBtn = el('button', 'ghost', '全部替换');
@@ -1572,6 +1881,7 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
     enabled = WEBEDIT.isOn();
     sites = WEBEDIT.loadSites();
     imgRules = WEBEDIT.loadImgs();
+    svgRules = WEBEDIT.loadSvgs();
     barCfg = WEBEDIT.loadBar();
     if (enabled && WEBEDIT.hostAllowed(location.hostname, sites)) {
       processRules();
@@ -1678,6 +1988,7 @@ if (WEBEDIT.applyHere()) (function antiDebug() {
         });
         GM_addValueChangeListener(WEBEDIT.SITES_KEY, () => { reapply(); });
         GM_addValueChangeListener(WEBEDIT.IMG_KEY, () => { reapply(); toast('图片规则已更新'); });
+        GM_addValueChangeListener(WEBEDIT.SVG_KEY, () => { reapply(); toast('图形规则已更新'); });
         GM_addValueChangeListener(WEBEDIT.BAR_KEY, () => { reapply(); });
       }
     } catch (e) {}
